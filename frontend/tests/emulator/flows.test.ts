@@ -94,6 +94,19 @@ test("signed-in study with the local Firebase emulators", { timeout: 120_000 }, 
     await page.getByRole("button", {name: /Back to set/}).click();
     await page.getByText("Saved.", {exact: true}).waitFor();
     await run("checkUndo");
+  });
+  await t.test("signed-in dashboard shows one copy and deletes only the selected set", async () => {
+    await page.getByRole("link", { name: /Back to Dashboard/ }).click();
+    const name = page.getByText("Button test", { exact: true });
+    await name.waitFor();
+    const card = page.locator(".recent-panel").filter({ has: name });
+    const remove = card.getByRole("button", { name: "Delete Button test" });
+    await remove.waitFor();
+    assert.equal(await name.count(), 1);
+    page.once("dialog", dialog => dialog.accept());
+    await remove.click();
+    await name.waitFor({ state: "detached" });
+    await run("checkDashboardDeletion");
     await page.reload();
     await run("persistence");
   });

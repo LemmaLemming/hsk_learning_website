@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import { useAndroidBack } from "../hooks/useAndroidBack";
 import {
   getOrCreateUserDoc,
   updateUserPreferences,
@@ -51,6 +52,13 @@ export default function Onboarding() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  useAndroidBack(() => {
+    if (saving) return true;
+    if (step === 1) return false;
+    setStep(1);
+    return true;
+  });
 
   const toggleLevel = (lvl: number) => {
     setTargetLevels((prev) =>

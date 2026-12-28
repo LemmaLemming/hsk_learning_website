@@ -4,6 +4,7 @@ import { useAuth } from "../contexts/AuthContext";
 import TutorialPopover from "../components/TutorialPopover";
 import WordPicker from "../components/WordPicker";
 import { useVocabData } from "../hooks/useVocabData";
+import { useAndroidBack } from "../hooks/useAndroidBack";
 import { LEVELS, LEVEL_WORD_COUNTS } from "../services/vocabLoader";
 import { createSet } from "../services/setService";
 import { getOrCreateUserDoc, updateUserPreferences } from "../services/userService";
@@ -70,6 +71,19 @@ export default function CreateSet() {
       setBrowsed(true);
     } else setExpanded(level);
   };
+
+  useAndroidBack(() => {
+    if (creating) return true;
+    if (guide) skipTour();
+    else if (expanded) browse(expanded);
+    else if (step > 0) {
+      setError(null);
+      setStep(step - 1);
+    } else {
+      return !!(name.trim() || selection.size) && !window.confirm("Discard this unfinished set?");
+    }
+    return true;
+  });
 
   const handleCreate = async () => {
     if (!user || creating || !canNext) return;

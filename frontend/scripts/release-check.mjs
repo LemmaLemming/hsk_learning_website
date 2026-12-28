@@ -13,7 +13,7 @@ const project = "hsk-learning-webapp";
 const nativeApp = process.argv[2];
 const native = nativeApp ?? "ios/App/App";
 const version = json("package.json").version;
-const build = "9";
+const build = "10";
 
 assert.equal(env.VITE_ADS_MODE, "live", "Set VITE_ADS_MODE=live for a distribution archive");
 assert.equal(env.VITE_FIREBASE_PROJECT_ID, project);
@@ -68,6 +68,10 @@ if (nativeApp) {
     assert.ok(code.includes(marker), "Missing " + marker);
   }
   assert.ok(code.includes("hsk-study-edits-v1"));
+  for (const marker of ["recent-panel", "Days learnt", "Study this set", "delete-link"])
+    assert.ok(code.includes(marker), "Missing dashboard feature: " + marker);
+  assert.ok(!code.includes("sets-table") && !code.includes("Pick Up Where You Left Off"),
+    "Old duplicate dashboard still present");
   for (const marker of ["127.0.0.1:9099","demo-hsk","VITE_USE_EMULATORS"])
     assert.ok(!code.includes(marker), "Emulator marker in release bundle: " + marker);
   assert.match(code,/tagForUnderAgeOfConsent:(!0|true)/);

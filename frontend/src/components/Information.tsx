@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { Capacitor } from "@capacitor/core";
 import { useState } from "react";
 import { discardProgress } from "../services/studyProgress";
 import { deleteUser, getIdTokenResult, type User } from "firebase/auth";
@@ -39,7 +40,7 @@ export function Information({ page }: {page: "privacy" | "support" | "deletion"}
       <h1>HSK Learner support</h1>
       <p>For help or feedback, email Howard Chen at {contact}. Include the device, app version and what happened. Keep passwords and sign-in codes private.</p>
       <h2>Offline study</h2>
-      <p>The iOS app includes all levels. Continue as guest to study on this device. Signing in and importing sets require internet access.</p>
+      <p>The {Capacitor.getPlatform() === "android" ? "Android" : "iOS"} app includes all levels. Continue as guest to study on this device. Signing in and importing sets require internet access.</p>
       <p><a href="/credits.html">Dictionary sources and licenses</a></p>
     </>}
     {page === "deletion" && <>

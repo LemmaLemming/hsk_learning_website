@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "./contexts/AuthContext";
+import { useAndroidNavigation } from "./hooks/useAndroidBack";
 import { syncStudyProgress } from "./services/studyProgress";
 import { Information } from "./components/Information";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
@@ -13,6 +14,7 @@ import SetDetail from "./pages/SetDetail";
 export default function App() {
   const { pathname } = useLocation();
   const { user, isGuest } = useAuth();
+  useAndroidNavigation(isGuest);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);

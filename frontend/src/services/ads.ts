@@ -2,7 +2,12 @@ import { Capacitor } from "@capacitor/core";
 import { AdMob, AdmobConsentStatus, BannerAdPosition, BannerAdSize, MaxAdContentRating } from "@capacitor-community/admob";
 
 const mode = import.meta.env.VITE_ADS_MODE;
-export const enabled = Capacitor.getPlatform() === "ios" && (mode === "test" || mode === "live");
+const platform = Capacitor.getPlatform();
+export const enabled = (platform === "ios" || platform === "android") &&
+  (mode === "test" || mode === "live");
+const bannerId = platform === "android"
+  ? (mode === "test" ? "ca-app-pub-3940256099942544/6300978111" : "ca-app-pub-5919867805404672/9870113513")
+  : (mode === "test" ? "ca-app-pub-3940256099942544/2934735716" : "ca-app-pub-5919867805404672/3398852742");
 let started = false;
 let queue = Promise.resolve();
 
@@ -43,7 +48,7 @@ export function showStudyBanner(active: () => boolean) {
     }
     if (!active() || !navigator.onLine || !consent.canRequestAds) return false;
     await AdMob.showBanner({
-      adId: mode === "test" ? "ca-app-pub-3940256099942544/2934735716" : "ca-app-pub-5919867805404672/3398852742",
+      adId: bannerId,
       adSize: BannerAdSize.BANNER,
       position: BannerAdPosition.BOTTOM_CENTER,
       margin: 0,

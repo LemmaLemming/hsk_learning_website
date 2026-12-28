@@ -370,21 +370,36 @@ label {
   margin: 14px 0;
 }
 .recent-panels {
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 14px;
   margin-bottom: 20px;
-  display: flex;
 }
 .recent-panel {
+  position: relative;
   border: 2px ridge var(--border);
   background: #fbfbfb;
-  flex: 240px;
   padding: 10px;
 }
 .recent-panel h3 {
   text-align: center;
+  overflow-wrap: anywhere;
   margin-bottom: 8px;
   font-size: 18px;
+}
+.recent-panel h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.recent-panel h3 a:hover,
+.recent-panel h3 a:focus-visible {
+  text-decoration: underline;
+}
+/* Extend the name link over the summary, keeping the footer actions separate. */
+.recent-panel h3 a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 .recent-panel .retro-table {
   font-size: 13px;
@@ -400,6 +415,11 @@ label {
   height: 100%;
 }
 .set-actions-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-top: 10px;
 }
 .section-title {
@@ -409,12 +429,20 @@ label {
   padding-bottom: 4px;
   font-size: 20px;
 }
-.retro-table .actions-cell {
-  white-space: nowrap;
-}
 .delete-link {
+  margin-left: auto;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
   color: var(--accent);
-  font-family: var(--font-mono);
+  font: 16px var(--font-mono);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.delete-link:disabled {
+  color: var(--text-dim);
+  cursor: default;
+  text-decoration: none;
 }
 .step-indicator {
   font-family: var(--font-mono);
@@ -1179,8 +1207,7 @@ summary {
   .page-header > div {
     width: 100%;
   }
-  .page-header h1,
-  .recent-panel h3 {
+  .page-header h1 {
     overflow-wrap: anywhere;
   }
   .page-header .retro-btn {
@@ -1234,7 +1261,6 @@ summary {
   }
   .recent-panels {
     grid-template-columns: minmax(0, 1fr);
-    display: grid;
   }
   .recent-panel {
     padding: 12px;
@@ -1261,56 +1287,6 @@ summary {
   }
   .create-btn-area .retro-btn {
     width: 100%;
-  }
-  .sets-table,
-  .sets-table tbody {
-    display: block;
-  }
-  .sets-table thead {
-    display: none;
-  }
-  .sets-table tr {
-    border: 2px ridge var(--border);
-    background: var(--bg-card);
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-bottom: 12px;
-    display: grid;
-  }
-  .sets-table td {
-    overflow-wrap: anywhere;
-    border: 0;
-    padding: 8px 12px;
-  }
-  .sets-table td:before {
-    content: attr(data-label);
-    font-family: var(--font-mono);
-    color: var(--text-dim);
-    font-size: 14px;
-    display: block;
-  }
-  .sets-table td:first-child {
-    display: none;
-  }
-  .sets-table .set-name-cell {
-    font-size: 20px;
-    font-family: var(--font-mono);
-    background: #eee;
-    grid-column: 1/-1;
-  }
-  .sets-table .set-name-cell:before {
-    display: none;
-  }
-  .set-name-cell a {
-    align-items: center;
-    min-height: 48px;
-    display: flex;
-  }
-  .sets-table .actions-cell {
-    border-top: 1px dotted var(--border);
-    grid-column: 1/-1;
-  }
-  .sets-table .actions-cell:before {
-    display: none;
   }
   .level-check-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1817,4 +1793,39 @@ body::before {
   .set-detail .filter-link { padding-inline: 0; }
   .set-detail .filter-bar { grid-template-columns: 1fr 1.15fr .9fr .95fr; }
   .set-detail .flashcard-field { line-height: 1.38; }
+}
+
+/* Capacitor's Android SystemBars supplies zeroes when an older WebView
+   already has native padding. Never add these to the browser insets. */
+html.hsk-android {
+  --hsk-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --hsk-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --hsk-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --hsk-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  scroll-padding-top: var(--hsk-top);
+  scroll-padding-bottom: var(--hsk-bottom);
+}
+html.hsk-android body {
+  padding: var(--hsk-top) var(--hsk-right) var(--hsk-bottom) var(--hsk-left);
+}
+html.hsk-android body::before { height: var(--hsk-top); }
+html.hsk-android body::after {
+  content: "";
+  position: fixed;
+  inset: auto 0 0;
+  height: var(--hsk-bottom);
+  z-index: 100000;
+  pointer-events: none;
+  background: var(--bg);
+}
+html.hsk-android #app {
+  min-height: calc(100vh - var(--hsk-top) - var(--hsk-bottom));
+}
+html.hsk-android :is(.modal-overlay, .congrats-overlay) {
+  padding: max(12px, var(--hsk-top)) max(12px, var(--hsk-right))
+    max(12px, var(--hsk-bottom)) max(12px, var(--hsk-left));
+}
+html.hsk-android :is(.modal, .congrats-box) {
+  max-height: calc(100vh - max(12px, var(--hsk-top)) - max(12px, var(--hsk-bottom)));
+  overflow-y: auto;
 }

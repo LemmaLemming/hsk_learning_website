@@ -208,7 +208,11 @@ export async function checkUndo() {
   const snapshot = await getDocFromServer(doc(profile(), "sets", state.ui));
   check(snapshot.get("items").every((item: VocabItem) => item.status === "unlearned"),
     "Undo after interrupted sync left a stale status");
-  await deleteSet(state.owner, state.ui);
+}
+
+export async function checkDashboardDeletion() {
+  check(!(await getDocFromServer(doc(profile(), "sets", state.ui))).exists(), "Deleted set still on server");
+  check((await getDocFromServer(deck())).exists(), "Dashboard deleted the wrong set");
 }
 
 export function interruptCommit() {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Match Capacitor's capture directory without exposing unrelated files. -->
+    <external-files-path name="pictures" path="Pictures/" />
+</paths>

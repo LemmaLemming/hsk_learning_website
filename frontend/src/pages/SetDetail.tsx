@@ -9,6 +9,7 @@ import { getOrCreateUserDoc, updateUserPreferences } from "../services/userServi
 import { getVocabById } from "../services/vocabLoader";
 import { useVocabData } from "../hooks/useVocabData";
 import { useAutosave } from "../hooks/useAutosave";
+import { useAndroidBack } from "../hooks/useAndroidBack";
 import VocabCard from "../components/VocabCard";
 import FlashcardDeck from "../components/FlashcardDeck";
 import TutorialPopover from "../components/TutorialPopover";
@@ -295,6 +296,22 @@ function SetView({ uid, setId }: { uid: string; setId: string }) {
     if (!result.round.queue.length && labelsActive) finishTutorial();
   };
 
+  const closeAdd = () => {
+    setShowAdd(false);
+    if (tourStep === 11) setTourStep(12);
+  };
+
+  useAndroidBack(() => {
+    if (showAdd) closeAdd();
+    else if (complete) {
+      selectFilter("all");
+      switchMode(true);
+    } else if (tourStep !== null || labelsActive) void finishTutorial();
+    else if (studyMode && optionsOpen) setOptionsOpen(false);
+    else return false;
+    return true;
+  });
+
   const saveText = {
     saving: "Saving...", saved: !navigator.onLine && uid !== "guest" ? "Saved on device." : "Saved.",
     error: "Could not save.", idle: "",
@@ -488,7 +505,7 @@ function SetView({ uid, setId }: { uid: string; setId: string }) {
         <AddVocabModal
           existingKeys={new Set(items.map(keyOf))}
           onAdd={addItems}
-          onClose={() => { setShowAdd(false); if (tourStep === 11) setTourStep(12); }}
+          onClose={closeAdd}
           tutorialActive={tourStep === 11}
           onSkipTutorial={finishTutorial}
         />

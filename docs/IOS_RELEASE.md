@@ -1,17 +1,18 @@
-# HSK Learner for iOS · 1.0.2 (9)
+# HSK Learner for iOS · 1.0.2 (10)
 
 This branch prepares the update from [HSK Learner 1.0.1](https://apps.apple.com/hk/app/hsk-learner/id6812160728) to 1.0.2. It retains the bundle identifier `app.hskflashcards.mobile`, the Apple sign-in entitlement and the existing Firebase project. The release process is independent of web hosting.
 
 This branch adds a Capacitor iOS project with Swift Package Manager to the existing web app. Use the same Firebase project, bundle ID and WebKit origin for upgrades.
 
-## Proposed App Store update text
+## App Store update text
 
-Flashcards now keep the answer hidden when you change cards. You can review a word again without changing its saved status. We also fixed individual word selection, daily deck navigation and progress syncing, and made the study controls easier to use on smaller screens.
+Each set now appears once on the dashboard, with progress, Study and Delete together. Answers stay hidden when you move to the next flashcard. Marking a word as learnt or skipped again now keeps your progress accurate. We also fixed issues with selecting individual words, moving between daily decks and syncing progress across devices.
 
 ## What changed
 
 | Reproduction | Expected result in 1.0.2 |
 | --- | --- |
+| Create a set and return to the dashboard. | One card shows the set, progress, dates, Study and Delete. The most recently used sets come first. Deletion requires confirmation and affects only the selected ID, even with identical names. |
 | Flip a card, then tap Next or Previous while it rotates. | The incoming card starts with its selected front fields. The answer element is created only after a flip. |
 | In Learnt, mark a learnt word Learnt again. In Skipped, skip a skipped word again. | Each word counts once toward the current review. Completing the review offers Redo and a way back. The saved label, count and ordering stay unchanged. |
 | Mark a daily word Not Learnt or Skip. | Not Learnt sends that word to the back. Skip fills the vacancy from a later day if one is available. Restored words go to the end. |
@@ -26,12 +27,12 @@ Guest study retains the original WebKit origin `capacitor://localhost` and datab
 
 ## Verification record
 
-- **iOS archive** · Xcode 26.6 archived version 1.0.2 (9) for a generic iOS device. Strict signature verification and the release checks passed, including the Apple sign-in entitlement, Firebase clients, Google callback and compiled assets.
+- **iOS archive** · Xcode 26.6 archived version 1.0.2 (10) for a generic iOS device. Strict signature verification and the release checks passed, including the Apple sign-in entitlement, Firebase clients, Google callback and compiled assets.
 - **iPhone** · Reproduced the answer flash, blocked individual selection and empty review after repeating Learnt and Skip on the installed release. Removed the temporary test set and verified the original progress counts were unchanged.
-- **iOS 26.5 simulator, iPhone 15 Pro Max** · Tested guest onboarding, creating a set from individual words, paging, grading, a second review and retained progress after reinstalling a build over the QA app. Repeated the answer test with meaning and pinyin on the front and the character on the back. The new card never displayed 八 in the captured sequence. Checked native Google cancellation, Apple sign-in without an Apple account, and the advertising privacy error.
+- **iOS 26.5 simulator, iPhone 15 Pro Max, prior to the dashboard change** · Tested guest onboarding, creating a set from individual words, paging, grading, a second review and retained progress after reinstalling a build over the QA app. Repeated the answer test with meaning and pinyin on the front and the character on the back. The new card never displayed 八 in the captured sequence. Checked native Google cancellation, Apple sign-in without an Apple account, and the advertising privacy error.
 - **35 unit tests** · Includes all 127 nonempty level combinations, 3,978 grading transitions spanning every initial three-card status combination, filter, page, card position and pair of grades, and 7,200 deterministic mixed actions. Also covers overlapping writes, corrupt imports, duplicate IDs, long names, deletion and conflicting edits.
-- **Browser interactions** · All 58 production-build tests passed, 29 in each of WebKit and Chromium. Scenarios include fast flips and frame sampling, grading in every filter, skipping through the last day, undo, filters and search, selection across levels, drag reordering, recovery after a failed write, settings, tutorials, support, compact phone, landscape and tablet layouts.
-- **Local Auth and Firestore emulators** · 19 scenarios per browser, plus a parent test in each run. The suite exercises the signed-in study controls through a failed sync and undo, account isolation, reload, simultaneous changes from independent snapshots, offline edits, all 10,057 references in one set, password reset, import recovery and account deletion. Apple and Google success callbacks, Apple revocation and ad outcomes use simulated native responses. The isolated test server permits only local connections.
+- **Browser interactions** · All 62 production-build tests passed, 31 in each of WebKit and Chromium. Scenarios include dashboard ordering, same-name sets, deletion across reloads, fast flips and frame sampling, grading in every filter, skipping through the last day, undo, filters and search, selection across levels, drag reordering, recovery after a failed write, settings, tutorials, support, compact phone, landscape and tablet layouts.
+- **Local Auth and Firestore emulators** · 20 scenarios per browser, plus a parent test in each run. The suite exercises the signed-in dashboard and set deletion, study controls through a failed sync and undo, account isolation, reload, simultaneous changes from independent snapshots, offline edits, all 10,057 references in one set, password reset, import recovery and account deletion. Apple and Google success callbacks, Apple revocation and ad outcomes use simulated native responses. The isolated test server permits only local connections.
 - **Sign-in** · WebKit verified email/password login, dashboard load, reload and logout. Account creation, deletion and password resets were tested using the emulators.
 
 The finite interaction matrix covers the listed combinations. It cannot cover arbitrary-length input sequences or every iOS version. An abrupt termination before a local transaction commits can still lose the last action. Offline edits and relaunch were tested after local persistence.
@@ -87,7 +88,7 @@ npm run release:check
 npm run build
 TEST_BUILD=1 npm run e2e
 npx cap sync ios
-archive="$PWD/../.qa/HSK Learner 1.0.2 (9).xcarchive"
+archive="$PWD/../.qa/HSK Learner 1.0.2 (10).xcarchive"
 mkdir -p "$PWD/../.qa"
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$archive" archive
@@ -96,4 +97,4 @@ codesign --verify --deep --strict "$app"
 npm run release:check -- "$app"
 ```
 
-The release check compares the compiled web resources with the archive, validates both Firebase clients, Apple bundle metadata, Google callback scheme, ad mode, plugin list, local fonts, vocabulary files and the absence of emulator markers. It performs no upload.
+Build 9 was the earlier TestFlight build. Build 10 includes the consolidated dashboard. The release check compares the compiled web resources with the archive, validates both Firebase clients, Apple bundle metadata, Google callback scheme, ad mode, plugin list, local fonts, vocabulary files and the absence of emulator markers. It performs no upload.

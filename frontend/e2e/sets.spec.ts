@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import type { VocabItem } from "../src/types";
 
 const seedWords: VocabItem[] = [
@@ -6,15 +6,28 @@ const seedWords: VocabItem[] = [
   { level: 1, vocabId: 2, status: "skipped" },
 ];
 
+async function guest(page: Page, items?: VocabItem[], setName = "Saved words") {
+  await dashboard(page, items ? [{ id: "guest-legacy", name: setName, items }] : []);
+}
+
+interface GuestSet {
+  id: string;
+  name: string;
+  items: VocabItem[];
+  subsetSize?: number;
+  createdAt?: string;
+  lastAccessedAt?: string;
+}
+
 // Model an installed 1.0.1 guest opening an updated app, without invoking
 // Firebase, signed-in accounts, or any of the current app's write helpers.
-async function guest(page: Page, items?: VocabItem[], setName = "Saved words") {
+async function dashboard(page: Page, sets: GuestSet[]) {
   await page.route("**/*", (route) => {
     const { hostname } = new URL(route.request().url());
     return hostname === "127.0.0.1" ? route.continue() : route.abort();
   });
   await page.goto("/credits.html");
-  await page.evaluate(async ({ words, name }) => {
+  await page.evaluate(async (sets) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open("hsk-offline-v1", 1);
       request.onupgradeneeded = () => {
@@ -34,19 +47,23 @@ async function guest(page: Page, items?: VocabItem[], setName = "Saved words") {
       onboardingComplete: true, hasSeenCreateSetTutorial: true,
       occupation: null, targetLevels: [], createdAt: now, updatedAt: now,
     }, "preferences");
-    if (words) tx.objectStore("sets").put({
-      id: "guest-legacy", name, items: words, shuffled: false, subsetSize: null,
+    for (const set of sets) tx.objectStore("sets").put({
+      shuffled: false, subsetSize: null,
       lastAccessedAt: null, lastDeckPage: null, createdAt: now, updatedAt: now,
+      ...set,
     });
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
     });
     db.close();
-  }, { words: items, name: setName });
+  }, sets);
   await page.goto("/dashboard");
-  await expect(page.locator(".sets-table, .placeholder").last()).toBeVisible();
+  await expect(page.locator(sets.length ? ".recent-panel" : ".placeholder").first()).toBeVisible();
 }
+
+const setField = (panel: Locator, label: string) => panel.locator(".retro-table tr")
+  .filter({ has: panel.page().getByText(label, { exact: true }) }).locator("td:last-child");
 
 async function stored(page: Page): Promise<VocabItem[][]> {
   return page.evaluate(() => new Promise((resolve, reject) => {
@@ -103,16 +120,100 @@ test("browse only → three words → review → back → save → dashboard →
   await expect(page.locator(".vocab-card .vocab-char")).toHaveText(["爱", "八", "爸爸"]);
   expect(await stored(page)).toEqual([[1, 2, 3].map(vocabId => ({ level: 1, vocabId, status: "unlearned" }))]);
   await page.locator(".back-link").click();
-  await expect(page.locator(".recent-panel h3")).toHaveText("My three");
-  await expect(page.locator(".sets-table [data-label=Items]")).toHaveText("3");
-  const remove = page.getByRole("button", { name: "Delete My three" });
+  const panel = page.locator(".recent-panel");
+  await expect(panel).toHaveCount(1);
+  await expect(panel.locator("h3 a")).toHaveText("My three");
+  await expect(page.getByText("My three", { exact: true })).toHaveCount(1);
+  await expect(page.locator(".sets-table, .set-name-cell")).toHaveCount(0);
+  await expect(setField(panel, "Items")).toHaveText("3");
+  await expect(setField(panel, "Learnt")).toHaveText("0 / 3 (0%)");
+  const remove = panel.getByRole("button", { name: "Delete My three" });
   page.once("dialog", (dialog) => dialog.dismiss());
   await remove.click();
+  await page.reload();
   await expect(remove).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
   await remove.click();
-  await expect(page.locator(".sets-table, .recent-panel")).toHaveCount(0);
+  await expect(page.locator(".placeholder")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".placeholder")).toBeVisible();
+  await expect(panel).toHaveCount(0);
   expect(await stored(page)).toEqual([]);
+});
+
+test("dashboard shows one panel per set, ordered by access with unopened sets last", async ({ page }) => {
+  const createdAt = "2024-01-02T12:00:00.000Z";
+  const lastAccessedAt = "2024-05-20T12:00:00.000Z";
+  const three: VocabItem[] = [...seedWords, { level: 1, vocabId: 3, status: "unlearned" }];
+  await dashboard(page, [
+    { id: "guest-a", name: "Unopened", items: seedWords },
+    { id: "guest-b", name: "Same name", items: seedWords, createdAt, lastAccessedAt: "2024-02-01T12:00:00.000Z" },
+    { id: "guest-c", name: "Same name", items: three, subsetSize: 1, createdAt, lastAccessedAt },
+    { id: "guest-d", name: "Middle", items: seedWords, createdAt, lastAccessedAt: "2024-04-08T12:00:00.000Z" },
+  ]);
+  const panels = page.locator(".recent-panel");
+  const headings = panels.locator("h3 a");
+  const panelFor = (id: string) => panels.filter({ has: page.locator(`h3 a[href="/sets/${id}"]`) });
+  const order = async (...ids: string[]) => {
+    await expect(panels).toHaveCount(ids.length);
+    await expect(headings).toHaveCount(ids.length);
+    for (const [index, id] of ids.entries()) {
+      await expect(headings.nth(index)).toHaveAttribute("href", `/sets/${id}`);
+      await expect(panels.nth(index).locator(".set-actions-row").getByRole("link", { name: /Study this set/ }))
+        .toHaveAttribute("href", `/sets/${id}`);
+    }
+  };
+  await order("guest-c", "guest-d", "guest-b", "guest-a");
+  await expect(headings).toHaveText(["Same name", "Middle", "Same name", "Unopened"]);
+  await expect(page.locator(".user-info span")).toContainText("4 learnt · 4 skipped across 4 sets");
+  await expect(page.locator(".sets-table, .set-name-cell")).toHaveCount(0);
+  const latest = panelFor("guest-c");
+  const dates = await page.evaluate(values => values.map(value => new Date(value).toLocaleDateString()), [createdAt, lastAccessedAt]);
+  await expect(setField(latest, "Items")).toHaveText("3");
+  await expect(setField(latest, "Learnt")).toHaveText("1 / 3 (33%)");
+  await expect(setField(latest, "Skipped")).toHaveText("1");
+  await expect(setField(latest, "Days learnt")).toHaveText("1/2");
+  await expect(setField(latest, "Created")).toHaveText(dates[0]);
+  await expect(setField(latest, "Last accessed")).toHaveText(dates[1]);
+  await expect(setField(panelFor("guest-a"), "Last accessed")).toHaveText("never");
+  await expect(setField(panelFor("guest-a"), "Days learnt")).toHaveText("—");
+  await noOverflow(page);
+
+  await panelFor("guest-b").locator("h3 a").click();
+  await expect(page).toHaveURL(/\/sets\/guest-b$/);
+  await expect(page.locator(".vocab-card")).toHaveCount(2);
+  await page.locator(".back-link").click();
+  await order("guest-b", "guest-c", "guest-d", "guest-a");
+
+  await panelFor("guest-a").getByRole("link", { name: /Study this set/ }).click();
+  await expect(page).toHaveURL(/\/sets\/guest-a$/);
+  await expect(page.locator(".vocab-card")).toHaveCount(2);
+  await page.locator(".back-link").click();
+  await order("guest-a", "guest-b", "guest-c", "guest-d");
+
+  // The other same-named set must keep its own progress across deletion and reload.
+  page.once("dialog", dialog => dialog.accept());
+  await panelFor("guest-b").getByRole("button", { name: "Delete Same name" }).click();
+  await expect(panels).toHaveCount(3);
+  await page.reload();
+  await order("guest-a", "guest-c", "guest-d");
+  await expect(page.locator(".user-info span")).toContainText("3 learnt · 3 skipped across 3 sets");
+  await expect(setField(latest, "Items")).toHaveText("3");
+  await expect(setField(latest, "Learnt")).toHaveText("1 / 3 (33%)");
+});
+
+test("an unreadable set keeps its own panel and does not hide working sets", async ({ page }) => {
+  await dashboard(page, [
+    { id: "guest-invalid", name: "Damaged", items: [{ level: 1, vocabId: 0, status: "learnt" }] },
+    { id: "guest-good", name: "Working", items: seedWords },
+  ]);
+  await expect(page.locator(".recent-panel")).toHaveCount(2);
+  const damaged = page.locator(".recent-panel").filter({ hasText: "Damaged" });
+  await expect(damaged.locator(".error")).toContainText("invalid word");
+  await expect(damaged.getByRole("link")).toHaveCount(0);
+  await expect(damaged.getByRole("button", { name: "Delete Damaged" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Working" })).toHaveAttribute("href", "/sets/guest-good");
+  await expect(page.locator(".user-info span")).toContainText("1 learnt · 1 skipped across 2 sets");
 });
 
 test("all levels create 10,057 unique words, review paging and filtered actions stay bounded", async ({ page }) => {
@@ -180,7 +281,7 @@ test("adding from multiple levels keeps prior choices, excludes existing words a
 
 test("duplicate legacy words, list status transitions, filters, empty set and re-add survive reload", async ({ page }) => {
   await guest(page, [...seedWords, { ...seedWords[0], status: "unlearned" }]);
-  await expect(page.locator(".sets-table [data-label=Items]")).toHaveText("2");
+  await expect(setField(page.locator(".recent-panel"), "Items")).toHaveText("2");
   await page.getByRole("link", { name: "Saved words" }).click();
   await expect(page.locator(".vocab-card")).toHaveCount(2);
   const first = page.locator(".vocab-card").filter({ hasText: "爱" });
@@ -249,13 +350,13 @@ test("long legacy guest names stay intact through grading, reload and dashboard 
   await expect(page.locator("h1")).toHaveText(name);
   await expect(page.locator(".status-unlearned .vocab-char")).toHaveText("爱");
   await page.locator(".back-link").click();
-  await expect(page.locator(".recent-panel h3")).toHaveText(name);
-  await expect(page.locator(".set-name-cell a")).toHaveText(name);
+  await expect(page.locator(".recent-panel h3 a")).toHaveText(name);
+  await noOverflow(page);
 });
 
 test("recovery respects newer progress, deleted sets, signed-out sessions and import locks", async ({ page }) => {
   await guest(page, seedWords);
-  await expect(page.locator(".sets-table")).toBeVisible();
+  await expect(page.locator(".recent-panel")).toBeVisible();
   for (const mode of ["stale", "locked", "signedOut", "latest"]) {
     await page.evaluate(async (mode) => {
       const db = await new Promise<IDBDatabase>((resolve) => {

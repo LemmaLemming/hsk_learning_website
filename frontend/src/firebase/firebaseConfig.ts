@@ -26,6 +26,7 @@ const app = initializeApp(emulate || !configured ? {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 });
 const native = Capacitor.isNativePlatform();
+const android = Capacitor.getPlatform() === "android";
 export const auth = native ? initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] }) : getAuth(app);
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
@@ -43,7 +44,15 @@ function checkLogin() {
 export async function signInWithGoogle() {
   checkLogin();
   if (!native) return signInWithPopup(auth, new GoogleAuthProvider());
-  const { credential } = await FirebaseAuthentication.signInWithGoogle();
+  const { credential } = android
+    ? await FirebaseAuthentication.signInWithGoogle({ useCredentialManager: true, skipNativeAuth: true })
+        .catch((error) => {
+          if (/\bno credentials? available\b|\bNoCredentialException\b/i.test(error?.message ?? error)) {
+            throw new Error("No Google account was available. Add or check your Google account in Android Settings, then try again or sign in with email.");
+          }
+          throw error;
+        })
+    : await FirebaseAuthentication.signInWithGoogle();
   if (!credential?.idToken) throw new Error("Google did not finish signing in. Please try again.");
   return signInWithCredential(auth, GoogleAuthProvider.credential(credential.idToken));
 }
@@ -58,20 +67,29 @@ async function appleCredential() {
 export async function signInWithApple() {
   checkLogin();
   if (!native) return signInWithPopup(auth, apple);
+  if (android) {
+    // Android's OAuth activity signs in to native Firebase even when
+    // skipNativeAuth is set. Only the JS session should survive the handoff.
+    try {
+      return await signInWithCredential(auth, await appleCredential());
+    } finally {
+      await FirebaseAuthentication.signOut();
+    }
+  }
   return signInWithCredential(auth, await appleCredential());
 }
 
 export async function disconnectApple(user: User) {
   if (!user.providerData.some((p) => p.providerId === "apple.com")) return;
   if (native) {
-    // Firebase iOS revocation requires a current native user. Normal sign-in
-    // uses JS auth only, so open a temporary native session for revocation.
+    // Reauthenticate the same owner for revocation. Android returns an
+    // OAuth access token, while iOS uses the Apple authorization code.
     try {
       const result = await FirebaseAuthentication.signInWithApple({ skipNativeAuth: false });
-      const code = result.credential?.authorizationCode;
-      if (!code || auth.currentUser !== user || result.user?.uid !== user.uid)
+      const token = android ? result.credential?.accessToken : result.credential?.authorizationCode;
+      if (!token || auth.currentUser !== user || result.user?.uid !== user.uid)
         throw new Error("Use the Apple account linked to this profile. No study data was deleted.");
-      await FirebaseAuthentication.revokeAccessToken({ token: code });
+      await FirebaseAuthentication.revokeAccessToken({ token });
     } finally {
       await FirebaseAuthentication.signOut();
     }

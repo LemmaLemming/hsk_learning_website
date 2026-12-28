@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HSK Learner</string>
+    <string name="title_activity_main">HSK Learner</string>
+    <string name="package_name" translatable="false">com.hsklearner.app</string>
+    <string name="custom_url_scheme" translatable="false">com.hsklearner.app</string>
+    <string name="admob_app_id" translatable="false">ca-app-pub-5919867805404672~3496276858</string>
+</resources>
