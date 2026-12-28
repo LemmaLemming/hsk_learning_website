@@ -24,6 +24,7 @@ export default function Onboarding() {
   const [step, setStep] = useState(1);
   const [occupation, setOccupation] = useState<Occupation | null>(null);
   const [targetLevels, setTargetLevels] = useState<number[]>([]);
+  const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +39,7 @@ export default function Onboarding() {
           navigate("/dashboard", { replace: true });
         }
         // Preseed with any previously saved answers
+        setReady(true);
         if (prefs.occupation) setOccupation(prefs.occupation);
         if (prefs.targetLevels?.length) setTargetLevels(prefs.targetLevels);
       })
@@ -79,7 +81,7 @@ export default function Onboarding() {
 
   return (
     <div className="onboarding-page">
-      <h1>=== Welcome new user! ===</h1>
+      <h1>Welcome to HSK Learner</h1>
       <pre className="ascii-cats" style={{ fontSize: 12 }}>
         {"    (\\_/)\n    (o.o)   Just two quick questions \u{1F64F}\u{1F64F}\n     > ^ <"}
       </pre>
@@ -87,7 +89,7 @@ export default function Onboarding() {
         Step {step} of 2 {step === 1 ? "— Who are you?" : "— Your HSK levels"}
       </p>
 
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error} {!ready && <button className="retro-btn" onClick={() => location.reload()}>Retry</button>}</p>}
 
       {step === 1 && (
         <fieldset>
@@ -104,6 +106,7 @@ export default function Onboarding() {
                     <input
                       type="radio"
                       name="occupation"
+                      aria-label={OCCUPATION_LABELS[occ]}
                       checked={occupation === occ}
                       onChange={() => setOccupation(occ)}
                     />
@@ -116,7 +119,7 @@ export default function Onboarding() {
           <div className="step-actions">
             <button
               className="retro-btn"
-              disabled={!occupation}
+              disabled={!ready || !occupation}
               onClick={() => setStep(2)}
             >
               Next &gt;&gt;
@@ -142,7 +145,7 @@ export default function Onboarding() {
             ))}
           </div>
           <div className="step-actions">
-            <button className="retro-btn" onClick={() => setStep(1)}>
+            <button className="retro-btn" disabled={saving} onClick={() => setStep(1)}>
               &lt;&lt; Back
             </button>
             <button
@@ -158,7 +161,7 @@ export default function Onboarding() {
 
       <hr />
       <p className="login-footer">
-        Personalize your study plan | © 2026 HSK Vocab Trainer
+        Personalize your study plan | © 2026 HSK Learner
       </p>
     </div>
   );

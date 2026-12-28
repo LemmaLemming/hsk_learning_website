@@ -30,3 +30,8 @@ yarn-error.log*
 # Firebase auth export temp files
 /auth-export-*.json
 
+# Local iOS evidence, build caches and signing outputs
+/.qa/
+*.xcarchive/
+*.ipa
+

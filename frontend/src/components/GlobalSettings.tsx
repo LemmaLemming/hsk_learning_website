@@ -7,10 +7,16 @@ import {
   type CharacterType,
   type PageSize,
   type UserPreferences,
+  type FlashcardField,
   type VisibleField,
 } from "../types";
 
-const FIELD_LABELS: Record<VisibleField, string> = {
+import { AccountSettings } from "./Information";
+import { enabled, showPrivacyOptions } from "../services/ads";
+
+const CARD_FIELDS: FlashcardField[] = ["character", ...ALL_VISIBLE_FIELDS];
+const FIELD_LABELS: Record<FlashcardField, string> = {
+  character: "Chinese characters",
   pinyin: "Pinyin",
   toneNumber: "Tone number",
   wadeGiles: "Wade-Giles",
@@ -28,8 +34,8 @@ interface Props {
   onSave: (prefs: {
     characterType: CharacterType;
     visibleFields: VisibleField[];
-    flashcardFrontFields: VisibleField[];
-    flashcardBackFields: VisibleField[];
+    flashcardFrontFields: FlashcardField[];
+    flashcardBackFields: FlashcardField[];
     pageSize: PageSize;
   }) => Promise<void> | void;
 }
@@ -42,10 +48,10 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
     prefs.visibleFields
   );
   const [flashcardFrontFields, setFlashcardFrontFields] = useState<
-    VisibleField[]
+    FlashcardField[]
   >(prefs.flashcardFrontFields ?? DEFAULT_FLASHCARD_FRONT_FIELDS);
   const [flashcardBackFields, setFlashcardBackFields] = useState<
-    VisibleField[]
+    FlashcardField[]
   >(prefs.flashcardBackFields ?? DEFAULT_FLASHCARD_BACK_FIELDS);
   const [pageSize, setPageSize] = useState<PageSize>(
     (PAGE_SIZES as readonly number[]).includes(prefs.pageSize)
@@ -53,7 +59,24 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
       : 50
   );
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [privacyError, setPrivacyError] = useState("");
   const [saved, setSaved] = useState(false);
+
+  const openPrivacy = async () => {
+    setPrivacyError("");
+    setPrivacyBusy(true);
+    try {
+      await showPrivacyOptions();
+    } catch {
+      setPrivacyError(navigator.onLine
+        ? "Advertising privacy choices are unavailable right now. Please try again later."
+        : "Connect to the internet to load advertising privacy choices.");
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
 
   const toggleField = (field: VisibleField) => {
     setSaved(false);
@@ -65,7 +88,14 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
   };
 
   const handleSave = async () => {
+    if (!flashcardFrontFields.length && !flashcardBackFields.length) {
+      setError("Select at least one field so both sides are not blank.");
+      setSaved(false);
+      return;
+    }
     setSaving(true);
+    setError("");
+    setSaved(false);
     try {
       await onSave({
         characterType,
@@ -75,6 +105,8 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
         pageSize,
       });
       setSaved(true);
+    } catch {
+      setError("Could not save preferences. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -83,8 +115,14 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
   return (
     <div className="settings">
       <h2>Display preferences</h2>
+      {enabled && <>
+        <button type="button" className="btn" disabled={privacyBusy} onClick={openPrivacy}>
+          {privacyBusy ? "Opening privacy choices…" : "Advertising privacy choices"}
+        </button>
+        {privacyError && <p role="alert">{privacyError}</p>}
+      </>}
 
-      <div className="setting-group">
+      <div className="setting-group" data-tour="character-type">
         <label className="setting-label">Character type</label>
         <div className="toggle-row">
           <button
@@ -108,7 +146,7 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
         </div>
       </div>
 
-      <div className="setting-group">
+      <div className="setting-group" data-tour="visible-fields">
         <label className="setting-label">Visible fields</label>
         <div className="check-list">
           {ALL_VISIBLE_FIELDS.map((field) => (
@@ -124,7 +162,7 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
         </div>
       </div>
 
-      <div className="setting-group">
+      <div className="setting-group" data-tour="page-size">
         <label className="setting-label">Cards per page</label>
         <div className="toggle-row">
           {PAGE_SIZES.map((size) => (
@@ -142,11 +180,11 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
         </div>
       </div>
 
-      <div className="setting-group">
+      <div className="setting-group" data-tour="flashcard-front">
         <label className="setting-label">Flashcard front (before flip)</label>
-        <p className="setting-note">Character always shown. Add extra fields below:</p>
+        <p className="setting-note">Leave a side unchecked to keep it blank.</p>
         <div className="check-list">
-          {ALL_VISIBLE_FIELDS.map((field) => (
+          {CARD_FIELDS.map((field) => (
             <label key={field} className="check-item">
               <input
                 type="checkbox"
@@ -166,10 +204,10 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
         </div>
       </div>
 
-      <div className="setting-group">
+      <div className="setting-group" data-tour="flashcard-back">
         <label className="setting-label">Flashcard back (after flip)</label>
         <div className="check-list">
-          {ALL_VISIBLE_FIELDS.map((field) => (
+          {CARD_FIELDS.map((field) => (
             <label key={field} className="check-item">
               <input
                 type="checkbox"
@@ -189,10 +227,12 @@ export default function GlobalSettings({ prefs, onSave }: Props) {
         </div>
       </div>
 
-      <button className="btn primary" onClick={handleSave} disabled={saving}>
+      {error && <p role="alert">{error}</p>}
+      <button data-tour="settings-save" className="btn primary" onClick={handleSave} disabled={saving}>
         {saving ? "Saving…" : "Save"}
       </button>
-      {saved && <span className="saved">Saved ✓</span>}
+      {saved && <span role="status" className="saved">Saved ✓</span>}
+      <AccountSettings />
     </div>
   );
 }

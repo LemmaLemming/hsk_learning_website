@@ -42,8 +42,9 @@ export type VisibleField = (typeof ALL_VISIBLE_FIELDS)[number];
 
 export const DEFAULT_VISIBLE_FIELDS: VisibleField[] = ["pinyin", "meaning"];
 
-export const DEFAULT_FLASHCARD_FRONT_FIELDS: VisibleField[] = []; // character only (no extra fields on front)
-export const DEFAULT_FLASHCARD_BACK_FIELDS: VisibleField[] = ["pinyin", "meaning"];
+export type FlashcardField = VisibleField | "character";
+export const DEFAULT_FLASHCARD_FRONT_FIELDS: FlashcardField[] = ["character"];
+export const DEFAULT_FLASHCARD_BACK_FIELDS: FlashcardField[] = ["character", "pinyin", "meaning"];
 
 export const PAGE_SIZES = [10, 25, 50, 100] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
@@ -67,16 +68,16 @@ export interface UserPreferences {
   displayName: string;
   characterType: CharacterType;
   visibleFields: VisibleField[]; // used in LIST view (existing)
-  flashcardFrontFields: VisibleField[]; // NEW: shown before flip (default: [] = character only)
-  flashcardBackFields: VisibleField[]; // NEW: shown after flip (default: ["pinyin", "meaning"])
+  flashcardFrontFields: FlashcardField[]; // shown before flip
+  flashcardBackFields: FlashcardField[]; // shown after flip
   pageSize: number; // default: 50, valid values: 10, 25, 50, 100
   // New: onboarding fields
   onboardingComplete: boolean; // default: false
   occupation: Occupation | null; // default: null
   targetLevels: number[]; // default: [] (HSK levels 1-7)
   hasSeenCreateSetTutorial: boolean; // default: false
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
+  createdAt: Timestamp | string;
+  updatedAt: Timestamp | string;
 }
 
 export type VocabStatus = "unlearned" | "learnt" | "skipped";
@@ -90,11 +91,11 @@ export interface VocabItem {
 
 export interface VocabSetDoc {
   name: string;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
+  createdAt: Timestamp | string;
+  updatedAt: Timestamp | string;
   shuffled: boolean;
   subsetSize: number | null;
-  lastAccessedAt: Timestamp | null; // set when user opens the set
+  lastAccessedAt: Timestamp | string | null; // set when user opens the set
   lastDeckPage: number | null; // which deck page the user last studied (0-indexed); null if unset
   items: VocabItem[];
 }

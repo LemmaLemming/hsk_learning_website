@@ -1,141 +1,76 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useVocabData } from "../hooks/useVocabData";
+import { LEVELS } from "../services/vocabLoader";
+import { getCandidates, selectedItems, type Selection } from "../utils/vocabSelection";
 import type { VocabItem } from "../types";
-
-const LEVELS = [1, 2, 3, 4, 5, 6, 7];
-const keyOf = (level: number, id: number) => `${level}:${id}`;
+import WordPicker from "./WordPicker";
 
 interface Props {
   existingKeys: Set<string>;
   onAdd: (items: VocabItem[]) => void;
   onClose: () => void;
+  tutorialActive?: boolean;
+  onSkipTutorial?: () => void;
 }
 
-export default function AddVocabModal({ existingKeys, onAdd, onClose }: Props) {
-  const [selectedLevels, setSelectedLevels] = useState<number[]>([]);
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
-  const [query, setQuery] = useState("");
-  const { data, loading } = useVocabData(selectedLevels);
+export default function AddVocabModal({
+  existingKeys, onAdd, onClose, tutorialActive, onSkipTutorial,
+}: Props) {
+  const [levels, setLevels] = useState<number[]>([]);
+  const [selection, setSelection] = useState<Selection>(new Map());
+  const { data, loading, error, retry } = useVocabData(levels);
+  const candidates = useMemo(
+    () => getCandidates(levels, data, existingKeys), [data, levels, existingKeys]
+  );
+  const items = useMemo(() => selectedItems(selection, candidates), [selection, candidates]);
 
-  // Reset selection when level set changes.
-  useEffect(() => {
-    setSelectedKeys(new Set());
-  }, [selectedLevels]);
-
-  const candidates = useMemo(() => {
-    const out: { level: number; id: number; s: string; pinyin: string }[] = [];
-    for (const lvl of selectedLevels) {
-      for (const entry of data.get(lvl) ?? []) {
-        if (existingKeys.has(keyOf(lvl, entry.id))) continue;
-        out.push({
-          level: lvl,
-          id: entry.id,
-          s: entry.s,
-          pinyin: entry.f?.[0]?.i?.y ?? "",
-        });
-      }
-    }
-    return out;
-  }, [data, selectedLevels, existingKeys]);
-
-  const filtered = useMemo(() => {
-    if (!query.trim()) return candidates;
-    const q = query.trim().toLowerCase();
-    return candidates.filter(
-      (c) => c.s.toLowerCase().includes(q) || c.pinyin.toLowerCase().includes(q)
-    );
-  }, [candidates, query]);
-
-  const toggleKey = (key: string) => {
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const handleAdd = () => {
-    const items: VocabItem[] = [];
-    selectedKeys.forEach((key) => {
-      const [lvl, id] = key.split(":");
-      items.push({ level: Number(lvl), vocabId: Number(id), status: "unlearned" });
-    });
-    onAdd(items);
-    onClose();
+  const toggle = (level: number) => {
+    if (levels.includes(level)) {
+      setLevels(levels.filter((l) => l !== level));
+      const next = new Map(selection);
+      next.delete(level);
+      setSelection(next);
+    } else setLevels([...levels, level]);
   };
 
   return (
     <div className="modal-overlay">
-      <div className="modal wide">
+      <div className="modal wide" role="dialog" aria-modal="true" aria-labelledby="add-vocab-title" data-tour="add-vocab-modal">
         <div className="modal-head">
-          <h3>Add vocabulary</h3>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
+          <h3 id="add-vocab-title">Add vocabulary</h3>
+          <button className="btn" onClick={onClose}>Cancel</button>
         </div>
-
+        {tutorialActive && (
+          <aside className="add-vocab-tutorial" aria-label="Add vocabulary tutorial">
+            <p>Choose levels and tick words to add. Cancel continues the guide without adding words.</p>
+            <button className="btn" onClick={onSkipTutorial}>Skip tour</button>
+          </aside>
+        )}
         <div className="level-grid">
-          {LEVELS.map((lvl) => (
-            <label key={lvl} className="level-chip">
-              <input
-                type="checkbox"
-                checked={selectedLevels.includes(lvl)}
-                onChange={() =>
-                  setSelectedLevels((prev) =>
-                    prev.includes(lvl)
-                      ? prev.filter((l) => l !== lvl)
-                      : [...prev, lvl]
-                  )
-                }
-              />
-              <span>HSK {lvl}</span>
+          {LEVELS.map((level) => (
+            <label key={level} className="level-chip">
+              <input type="checkbox" checked={levels.includes(level)} onChange={() => toggle(level)} />
+              <span>HSK {level}</span>
             </label>
           ))}
         </div>
-
-        <input
-          type="text"
-          placeholder="Search…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-
-        {loading ? (
+        {error ? (
+          <p className="error" role="alert">{error} <button className="btn" onClick={retry}>Retry</button></p>
+        ) : loading ? (
           <p className="loading">Loading…</p>
-        ) : (
-          <ul className="vocab-list">
-            {filtered.map(({ level, id, s, pinyin }) => {
-              const key = keyOf(level, id);
-              const checked = selectedKeys.has(key);
-              return (
-                <li key={key}>
-                  <label className="vocab-row">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleKey(key)}
-                    />
-                    <span className="vocab-level">HSK {level}</span>
-                    <span className="vocab-char">{s}</span>
-                    <span className="vocab-pinyin">{pinyin}</span>
-                  </label>
-                </li>
-              );
-            })}
-            {filtered.length === 0 && (
-              <li className="placeholder">No new vocab to add.</li>
-            )}
-          </ul>
-        )}
-
+        ) : levels.length ? (
+          <WordPicker
+            vocabulary={data} words={candidates} selection={selection} onChange={setSelection}
+            placeholder="Search by character or pinyin…" empty="All words in these levels are already in the set."
+          />
+        ) : <p className="placeholder">Choose a level to see words you can add.</p>}
         <div className="modal-actions">
           <button
             className="btn primary"
-            disabled={selectedKeys.size === 0}
-            onClick={handleAdd}
+            disabled={loading || !!error || !items.length}
+            onClick={() => { onAdd(items); onClose(); }}
           >
-            Add {selectedKeys.size} item{selectedKeys.size === 1 ? "" : "s"}
+            Add {items.length} item{items.length === 1 ? "" : "s"}
           </button>
         </div>
       </div>

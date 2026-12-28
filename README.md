@@ -1,16 +1,19 @@
-# HSK Learning App
+# HSK Learner
 
-An HSK (Chinese proficiency) vocabulary learning web app. Authenticated users
+[iOS 1.0.2 release notes, verification and build instructions](docs/IOS_RELEASE.md)
+
+HSK Learner is an iOS and web vocabulary app. Guests and signed-in learners
 create custom vocabulary **sets** from the static HSK 1–7 word lists, adjust
 display preferences (simplified/traditional, which fields to show), and study
 sets with per-set controls (shuffle, divide into subsets, add/remove vocab).
-Each word is tagged **unlearned / learnt / skipped**, and progress auto-saves to
-Cloud Firestore so it persists across sessions.
+Each word is tagged **unlearned / learnt / skipped**. Guest data is stored in
+IndexedDB. Signing in from an active guest session imports sets into Cloud Firestore.
 
 ## Stack
 
 - **Frontend:** React 19 + TypeScript + Vite
-- **Backend:** Firebase Auth (Email/Password + Google) + Cloud Firestore
+- **iOS** uses Capacitor 8 with Swift Package Manager.
+- **Backend** uses Firebase Auth (email/password, Google and Apple) and Cloud Firestore.
 - **Database:** Firestore `(default)` database, `asia-southeast1` (Singapore)
 
 ## Architecture: minimal backend work
@@ -24,7 +27,8 @@ Cloud Firestore so it persists across sessions.
     (`{ level, vocabId, status }`).
 - All filtering, shuffling, subset division, and hydration (joining references
   with static JSON) happen **client-side**.
-- Firestore writes are **debounced** (2s) and flushed on tab close/unmount.
+- Study edits are queued locally on change. Cloud writes are grouped over
+  500 ms and merged with the current set in a Firestore transaction.
 
 ## Firestore data model
 
@@ -32,6 +36,11 @@ Cloud Firestore so it persists across sessions.
 users/{uid}
   displayName: string
   characterType: "simplified" | "traditional"
+  flashcardFrontFields / flashcardBackFields: string[]
+  pageSize: 10 | 25 | 50 | 100
+  onboardingComplete / hasSeenCreateSetTutorial: boolean
+  occupation: string | null
+  targetLevels: number[]
   visibleFields: string[]   // pinyin, toneNumber, wadeGiles, bopomofo,
                             // gwoyeu, meaning, partsOfSpeech, radical,
                             // frequency, classifiers
@@ -41,6 +50,8 @@ users/{uid}/sets/{setId}
   name: string
   shuffled: boolean
   subsetSize: number | null
+  lastAccessedAt: Timestamp | null
+  lastDeckPage: number | null
   createdAt / updatedAt: Timestamp
   items: [{ level: number, vocabId: number, status: "unlearned"|"learnt"|"skipped" }]
 ```
@@ -49,20 +60,23 @@ users/{uid}/sets/{setId}
 
 ```
 frontend/
+  ios/App/                   # Capacitor Xcode project
+  tests/                     # unit tests and Firebase emulator scenarios
+  e2e/                       # WebKit and Chromium interaction tests
   src/
     main.tsx                 # entry; BrowserRouter + AuthProvider
     App.tsx                  # routes
-    style.css                # theme (Chinese ink + cinnabar)
-    context/AuthContext.tsx  # onAuthStateChanged + useAuth()
+    style.css                # retro theme, phone and tablet layouts
+    contexts/AuthContext.tsx # onAuthStateChanged + useAuth()
     components/              # Login, ProtectedRoute, VocabCard, GlobalSettings,
                              # AddVocabModal
-    pages/                   # SetList (dashboard), Settings, CreateSet, SetDetail
-    services/                # userService, setService, vocabLoader
+    pages/                   # SetList (dashboard), Onboarding, CreateSet, SetDetail
+    services/                # guest storage, account sync, set edits and vocabulary
     hooks/                   # useVocabData, useAutosave
     utils/vocab.ts           # display helpers (character + field rendering)
     firebase/firebaseConfig.ts
 firestore.rules              # Firestore security rules
-firebase.json                # Firebase config
+firebase.test.json           # isolated local Auth and Firestore emulators
 hsk_vocab_list/              # source HSK 1-7 JSON
 ```
 
@@ -72,39 +86,26 @@ hsk_vocab_list/              # source HSK 1-7 JSON
 
    ```bash
    cd frontend
-   npm install
+   npm ci
    ```
 
 2. **Configure Firebase env vars**
 
-   Copy `.env.example` to `.env` and fill in your Firebase web-app values:
+   Copy `.env.example` to `.env.local` and fill in your Firebase web-app values.
 
    ```bash
-   cp .env.example .env
+   cp .env.example .env.local
    ```
 
    Required: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`,
    `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`,
-   `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`,
-   `VITE_FIREBASE_MEASUREMENT_ID`.
+   `VITE_FIREBASE_MESSAGING_SENDER_ID` and `VITE_FIREBASE_APP_ID`.
 
-3. **Enable Firebase services (one-time)**
+3. **Use the existing services**
 
-   - Enable **Email/Password** and **Google** providers in
-     Firebase Console → Authentication → Sign-in method.
-   - Create the Firestore database (already done for this project):
-
-     ```bash
-     firebase firestore:databases:create "(default)" \
-       --edition="standard" --location="asia-southeast1" \
-       --project <project-id>
-     ```
-
-4. **Deploy Firestore rules**
-
-   ```bash
-   firebase deploy --only firestore:rules --project <project-id>
-   ```
+   The existing Firebase project has Email/Password, Google and Apple enabled.
+   Guest mode uses local storage. Use the isolated emulator configuration in
+   the release notes for tests that change accounts or database records.
 
 ## Run locally
 
@@ -122,7 +123,7 @@ npm run preview
 
 ## Security rules
 
-`firestore.rules` (deployed) provides a secure-by-default prototype:
+`firestore.rules` is exercised by the local emulator tests.
 
 - **No public/anonymous access.** Everything requires authentication.
 - Users may only read/write their **own** `users/{uid}` doc and their own

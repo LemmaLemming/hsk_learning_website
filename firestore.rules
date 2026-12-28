@@ -13,8 +13,8 @@ rules_version = '2';
 //     valid values: pinyin, toneNumber, wadeGiles, bopomofo, gwoyeu,
 //                   meaning, partsOfSpeech, radical, frequency, classifiers
 //   - pageSize: int enum [10, 25, 50, 100] (required, default 50)
-//   - flashcardFrontFields: list of VisibleField string (required, <= 10, default [])
-//   - flashcardBackFields: list of VisibleField string (required, <= 10, default ["pinyin","meaning"])
+//   - flashcardFrontFields: list of FlashcardField string (required, <= 11, default ["character"])
+//   - flashcardBackFields: list of FlashcardField string (required, <= 11, default ["character","pinyin","meaning"])
 //   - onboardingComplete: bool (required, default false)
 //   - occupation: string enum | null
 //     ['student','working','professional','teacher','other'] (default null)
@@ -77,9 +77,9 @@ service cloud.firestore {
         && data.visibleFields is list
         && data.visibleFields.size() <= 10
         && data.flashcardFrontFields is list
-        && data.flashcardFrontFields.size() <= 10
+        && data.flashcardFrontFields.size() <= 11
         && data.flashcardBackFields is list
-        && data.flashcardBackFields.size() <= 10
+        && data.flashcardBackFields.size() <= 11
         && data.pageSize is int
         && data.pageSize in [10, 25, 50, 100]
         && data.onboardingComplete is bool

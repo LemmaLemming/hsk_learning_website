@@ -1,0 +1,2 @@
+#include "firebase.xcconfig"
+CAPACITOR_DEBUG = true

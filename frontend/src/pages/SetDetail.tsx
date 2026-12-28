@@ -1,17 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import {
-  DragDropContext,
-  Droppable,
-  Draggable,
-  type DropResult,
-} from "@hello-pangea/dnd";
+import { DragDropContext, Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
 import { useAuth } from "../contexts/AuthContext";
 import { getSet, updateSet, touchSet, saveLastPage } from "../services/setService";
-import {
-  getOrCreateUserDoc,
-  updateUserPreferences,
-} from "../services/userService";
+import { saveStudyProgress, type Progress } from "../services/studyProgress";
+import { uniqueItems } from "../services/setData";
+import { getOrCreateUserDoc, updateUserPreferences } from "../services/userService";
 import { getVocabById } from "../services/vocabLoader";
 import { useVocabData } from "../hooks/useVocabData";
 import { useAutosave } from "../hooks/useAutosave";
@@ -19,662 +13,501 @@ import VocabCard from "../components/VocabCard";
 import FlashcardDeck from "../components/FlashcardDeck";
 import TutorialPopover from "../components/TutorialPopover";
 import AddVocabModal from "../components/AddVocabModal";
+import StudyAdFooter from "../components/StudyAdFooter";
 import {
   DEFAULT_FLASHCARD_FRONT_FIELDS,
   DEFAULT_FLASHCARD_BACK_FIELDS,
   type HydratedVocabItem,
   type UserPreferences,
   type VocabItem,
+  type VocabSetDoc,
   type VocabStatus,
 } from "../types";
+import {
+  clampPage, gradeWord, keyOf, labelWord, movePage, parseDeckSize,
+  reorderPage, repeatPage, startStudy, type StatusFilter, type StudyRound,
+} from "../utils/study";
 
-type StatusFilter = VocabStatus | "all";
-
-const keyOf = (item: VocabItem) => `${item.level}:${item.vocabId}`;
-
-// Onboarding tutorial steps 8-10 (study view controls).
-interface StudyTourStep {
-  selector: string;
-  body: string;
-}
-const STUDY_TOUR: StudyTourStep[] = [
-  {
-    selector: "[data-tour='shuffle-btn']",
-    body: "Shuffle to randomize your deck.",
-  },
-  {
-    selector: "[data-tour='add-vocab-btn']",
-    body: "Click to add vocab.",
-  },
-  {
-    selector: "[data-tour='subset-size-input']",
-    body: "Create daily vocabulary flashcards by setting a deck size and clicking \"go\".",
-  },
+const FILTERS: [StatusFilter, string][] = [
+  ["all", "ALL"], ["unlearned", "Unlearned"], ["learnt", "Learnt"], ["skipped", "Skipped"],
 ];
 
-/**
- * After a skip, rebalances the decks so each deck maintains subsetSize cards.
- * When a card is skipped, the first card of the NEXT deck moves up to fill
- * the gap. This cascades through all subsequent decks.
- *
- * Algorithm (O(n)):
- * 1. Collect all non-skipped cards in their original order into a flat buffer.
- * 2. Skipped cards are appended to the very end (last deck shrinks).
- * 3. Decks are re-sliced from this buffer by subsetSize at render time, so
- *    cards from the next deck automatically fill the gap — cascade implied.
- */
-function rebalanceDecksAfterSkip(
-  items: VocabItem[],
-  _subsetSize: number
-): VocabItem[] {
-  // Separate skipped from non-skipped, preserving order
-  const active: VocabItem[] = [];
-  const skipped: VocabItem[] = [];
-  for (const item of items) {
-    if (item.status === "skipped") {
-      skipped.push(item);
-    } else {
-      active.push(item);
-    }
-  }
-  // Reassemble: non-skipped cards fill decks evenly, skipped go to the end
-  return [...active, ...skipped];
-}
+const STUDY_TOUR = [
+  ["shuffle-btn", "Shuffle to randomize your set.", "Keep current order"],
+  ["add-vocab-btn", "Tap Add vocab to add words.", "Continue without adding"],
+  ["deck-size-controls", "Enter a daily deck size, then tap Go to open your flashcards."],
+];
+
+type SetData = Pick<VocabSetDoc, "name" | "items" | "shuffled" | "subsetSize">;
 
 export default function SetDetail() {
   const { setId } = useParams();
   const { user } = useAuth();
+  if (!user || !setId) return null;
+  // A route or account switch must flush the old set to its own document.
+  return <SetView key={`${user.uid}:${setId}`} uid={user.uid} setId={setId} />;
+}
 
-  const [name, setName] = useState("");
-  const [items, setItems] = useState<VocabItem[]>([]);
-  const [shuffled, setShuffled] = useState(false);
-  const [subsetSize, setSubsetSize] = useState<number | null>(null);
-  const [loaded, setLoaded] = useState(false);
+function SetView({ uid, setId }: { uid: string; setId: string }) {
+  const { user } = useAuth();
+  const [data, setData] = useState<SetData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
-  const pageSize = prefs?.pageSize ?? 50;
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [showAdd, setShowAdd] = useState(false);
   const [subsetInput, setSubsetInput] = useState("");
-  const [version, setVersion] = useState(0);
-  const [page, setPage] = useState(0);
+  const [sizeError, setSizeError] = useState(false);
+  const [listMode, setListMode] = useState(false);
+  const [listPage, setListPage] = useState(0);
+  const [dailyPage, setDailyPage] = useState(0);
+  const savedPage = useRef(0);
+  const baseline = useRef<Progress | null>(null);
+  const [session, setSession] = useState<StudyRound | null>(null);
+  const [roundId, setRoundId] = useState(0);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [labelsActive, setLabelsActive] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const { items = [], subsetSize = null } = data ?? {};
+  const studyMode = !!subsetSize && !listMode;
+  const pageSize = prefs?.pageSize ?? 50;
 
-  // Load the set document
   useEffect(() => {
-    if (!user || !setId) return;
     let active = true;
-    getSet(user.uid, setId)
-      .then((s) => {
-        if (!active) return;
-        setName(s.name);
-        setItems(s.items ?? []);
-        setShuffled(s.shuffled ?? false);
-        setSubsetSize(s.subsetSize ?? null);
-        if (s.subsetSize) setSubsetInput(String(s.subsetSize));
-        setPage(s.lastDeckPage ?? 0);
-        setLoaded(true);
-      })
-      .catch((e) => {
-        if (active) setError((e as Error).message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [user, setId]);
-
-  // Track "last accessed" (prerequisite 1E) whenever the set is opened.
-  useEffect(() => {
-    if (!user || !setId) return;
-    touchSet(user.uid, setId).catch(() => {
-      /* non-critical; ignore write failures */
+    getSet(uid, setId).then((set) => {
+      if (!active) return;
+      const size = set.subsetSize && Number.isSafeInteger(set.subsetSize) && set.subsetSize > 0
+        ? set.subsetSize : null;
+      baseline.current = { items: set.items, shuffled: !!set.shuffled, subsetSize: size };
+      setData({ name: set.name, ...baseline.current });
+      setSubsetInput(size ? String(size) : "");
+      setOptionsOpen(!size);
+      savedPage.current = size ? set.lastDeckPage ?? 0 : 0;
+      setDailyPage(savedPage.current);
+      void touchSet(uid, setId).catch(() => {});
+    }).catch((e) => {
+      if (active) setError((e as Error).message);
     });
-  }, [user, setId]);
-
-  // Persist the last studied deck page (flashcard mode) so the user resumes
-  // on the correct day when they return.
-  useEffect(() => {
-    if (!user || !setId || !loaded || !subsetSize) return;
-    saveLastPage(user.uid, setId, page).catch(() => {
-      /* non-critical */
-    });
-  }, [page, user, setId, loaded, subsetSize]);
+    return () => { active = false; };
+  }, [uid, setId, attempt]);
 
   useEffect(() => {
     if (!user) return;
     let active = true;
     getOrCreateUserDoc(user)
-      .then((p) => {
-        if (active) setPrefs(p);
-      })
-      .catch(() => {
-        /* preferences are optional here; defaults apply */
-      });
-    return () => {
-      active = false;
-    };
+      .then((p) => { if (active) setPrefs(p); })
+      .catch(() => { /* Default fields are available offline. */ })
+      .finally(() => { if (active) setPreferencesReady(true); });
+    return () => { active = false; };
   }, [user]);
 
-  const levels = useMemo(
-    () => [...new Set(items.map((i) => i.level))].sort((a, b) => a - b),
-    [items]
-  );
-  const { data: vocabData, loading: vocabLoading } = useVocabData(levels);
+  const autosave = useAutosave(async () => {
+    if (!data || !baseline.current) return;
+    const next = { items: data.items, shuffled: data.shuffled, subsetSize: data.subsetSize };
+    if (uid === "guest") {
+      await updateSet(uid, setId, data.subsetSize ? next : { ...next, lastDeckPage: null });
+      return;
+    }
+    const before = baseline.current;
+    baseline.current = next;
+    let stored = false;
+    try {
+      await saveStudyProgress(uid, setId, before, next, () => { stored = true; }, 500);
+    } catch (error) {
+      // A failed cloud write is still in the local journal. Reverting the
+      // baseline in that case would make the next undo look like a no-op.
+      if (!stored && baseline.current === next) baseline.current = before;
+      throw error;
+    }
+  }, data, 0, !!data);
 
-  const hydrated: HydratedVocabItem[] = useMemo(() => {
-    const out: HydratedVocabItem[] = [];
+  const levels = useMemo(() => [...new Set(items.map((item) => item.level))], [items]);
+  const vocab = useVocabData(levels);
+  const hydrated = useMemo(() => {
+    const result = new Map<string, HydratedVocabItem>();
+    if (vocab.loading || vocab.error) return result;
     for (const item of items) {
       const entry = getVocabById(item.level, item.vocabId);
-      if (entry) out.push({ item, entry });
+      if (entry) result.set(keyOf(item), { item, entry });
     }
-    return out;
-  }, [items, vocabData]);
+    return result;
+  }, [items, vocab.data, vocab.loading, vocab.error]);
 
-  // --- mutations -----------------------------------------------------------
-  // Bump the autosave version after every mutation (cheap change detection).
-  const bump = () => setVersion((v) => v + 1);
+  const available = useMemo(() => Array.from(hydrated.values(), (h) => h.item), [hydrated]);
+  const ready = !!data && preferencesReady && !vocab.loading && !vocab.error;
+  const counts = useMemo(() => {
+    const totals = { all: items.length, unlearned: 0, learnt: 0, skipped: 0 };
+    for (const item of items) totals[item.status]++;
+    return totals;
+  }, [items]);
 
-  const cycleStatus = (level: number, vocabId: number, status: VocabStatus) => {
-    setItems((prev) =>
-      prev.map((i) =>
-        i.level === level && i.vocabId === vocabId ? { ...i, status } : i
-      )
-    );
-    bump();
-  };
-
-  const removeItem = (level: number, vocabId: number) => {
-    setItems((prev) =>
-      prev.filter((i) => !(i.level === level && i.vocabId === vocabId))
-    );
-    bump();
-  };
-
-  const handleShuffle = () => {
-    setShuffled(true);
-    setItems((prev) => {
-      const arr = [...prev];
-      for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [arr[i], arr[j]] = [arr[j], arr[i]];
-      }
-      return arr;
+  // Only the unfiltered daily position is persistent. Review and list page
+  // numbers are in different coordinate systems and must not overwrite it.
+  const activeCount = useMemo(() => available.filter((i) => i.status !== "skipped").length, [available]);
+  const resume = subsetSize ? clampPage(dailyPage, Math.ceil(activeCount / subsetSize)) : 0;
+  useEffect(() => {
+    if (!ready || !subsetSize || hydrated.size !== items.length) return;
+    if (dailyPage !== resume) setDailyPage(resume);
+    if (savedPage.current === resume) return;
+    savedPage.current = resume;
+    void saveLastPage(uid, setId, resume).catch(() => {
+      if (savedPage.current === resume) savedPage.current = -1;
     });
-    bump();
+  }, [ready, dailyPage, resume, subsetSize, uid, setId, hydrated.size, items.length]);
+
+  const round = useMemo(() => {
+    if (!studyMode || !subsetSize || !ready) return null;
+    return session ?? startStudy(available, subsetSize, filter, filter === "all" ? resume : 0);
+  }, [studyMode, subsetSize, ready, session, available, filter, resume]);
+
+  const filtered = useMemo(() => filter === "all"
+    ? available
+    : available.filter((item) => item.status === filter),
+  [available, filter]);
+  const totalPages = round ? round.pages.length : Math.ceil(filtered.length / pageSize);
+  const page = round ? round.page : clampPage(listPage, totalPages);
+  const keys = round ? round.queue : filtered.slice(page * pageSize, (page + 1) * pageSize).map(keyOf);
+  const visible = keys.map((key) => hydrated.get(key)!);
+  const complete = !!round && !!round.pages.length && !round.queue.length;
+  const roundLabel = filter === "all" ? "Day" : filter === "unlearned" ? "Practice" : "Review";
+  const hasNext = page + 1 < totalPages;
+
+  useEffect(() => {
+    if (ready && !studyMode && page !== listPage) setListPage(page);
+  }, [ready, studyMode, page, listPage]);
+
+  useEffect(() => {
+    if (ready && available.length && prefs?.hasSeenCreateSetTutorial === false &&
+        tourStep === null && !labelsActive && !showAdd) {
+      setOptionsOpen(true);
+      setTourStep(10);
+    }
+  }, [ready, available.length, prefs?.hasSeenCreateSetTutorial, tourStep, labelsActive, showAdd]);
+
+  const finishTutorial = async () => {
+    const stored = updateUserPreferences(uid, { hasSeenCreateSetTutorial: true }).catch(() => {});
+    // Await the local transaction before dismissing, so an immediate reload
+    // can't restart the tour. A cloud acknowledgement can wait for reconnect.
+    if (uid === "guest") await stored;
+    setTourStep(null);
+    setLabelsActive(false);
+    setPrefs((previous) => previous ? { ...previous, hasSeenCreateSetTutorial: true } : previous);
+  };
+
+  const editItems = (next: VocabItem[], shuffled = data?.shuffled ?? false) => {
+    if (!data || items === next) return;
+    setData({ ...data, items: next, shuffled });
+  };
+
+  // The same page number may refer to different cards after a shuffle, an
+  // addition or a filter change. Drop both the browser cursor and the face.
+  const openRound = (newRound: StudyRound | null = null) => {
+    setSession(newRound);
+    setRoundId((id) => id + 1);
+  };
+
+  const selectFilter = (next: StatusFilter) => {
+    if (next === filter) return;
+    setFilter(next);
+    setListPage(0);
+    openRound();
+    if (labelsActive) finishTutorial();
+  };
+
+  const switchMode = (showList: boolean) => {
+    openRound();
+    setListPage(0);
+    setListMode(showList);
+    setOptionsOpen(showList);
+    if (labelsActive) finishTutorial();
+  };
+
+  const shuffle = () => {
+    const copy = [...items];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    editItems(copy, true);
+    openRound();
+    setListPage(0);
+    setDailyPage(0);
+    if (tourStep === 10) setTourStep(11);
   };
 
   const applySubset = () => {
-    const n = parseInt(subsetInput, 10);
-    if (!Number.isFinite(n) || n <= 0) {
-      setSubsetSize(null);
-    } else {
-      setSubsetSize(Math.min(n, 100));
+    if (!data) return;
+    const size = parseDeckSize(subsetInput);
+    setSizeError(!size);
+    if (!size) return;
+    if (size !== subsetSize) {
+      setData({ ...data, subsetSize: size });
+      setDailyPage(0);
     }
-    bump();
+    setSubsetInput(String(size));
+    setFilter("all");
+    switchMode(false);
+    if (tourStep === 12) {
+      setTourStep(null);
+      if (activeCount) setLabelsActive(true);
+      else finishTutorial();
+    }
+  };
+
+  const removeSplit = () => {
+    if (!data || !subsetSize) return;
+    setData({ ...data, subsetSize: null });
+    setDailyPage(0);
+    setSubsetInput("");
+    setSizeError(false);
   };
 
   const addItems = (newItems: VocabItem[]) => {
-    setShuffled(false);
-    setItems((prev) => [...prev, ...newItems]);
-    bump();
+    const merged = uniqueItems([...items, ...newItems]);
+    if (merged.length === items.length) return;
+    editItems(merged, false);
+    openRound();
+    setFilter("all");
   };
 
-  // Skip cascade: mark skipped + rebalance decks (flashcard mode only).
-  const handleSkip = (level: number, vocabId: number) => {
-    if (!subsetSize) return; // no decks, no cascade needed
-    setItems((prev) => {
-      const withSkip = prev.map((i) =>
-        i.level === level && i.vocabId === vocabId
-          ? { ...i, status: "skipped" as VocabStatus }
-          : i
-      );
-      return rebalanceDecksAfterSkip(withSkip, subsetSize);
-    });
-    bump();
+  const handleDragEnd = ({ source, destination, draggableId }: DropResult) => {
+    if (!destination || source.droppableId !== destination.droppableId ||
+        keys[source.index] !== draggableId) return;
+    editItems(reorderPage(items, keys, source.index, destination.index), false);
   };
 
-  // --- drag & drop (within a deck only; never between decks) ---------------
-  const handleDragEnd = (result: DropResult) => {
-    if (!result.destination) return;
-    if (result.source.droppableId !== result.destination.droppableId) return;
-    const globalDeckIdx = Number(result.source.droppableId.replace("deck-", ""));
-    const localDeckIdx = globalDeckIdx - page * subsetsPerPage;
-    const deck = visibleSubsets[localDeckIdx];
-    if (!deck) return;
-
-    const reordered = [...deck];
-    const [moved] = reordered.splice(result.source.index, 1);
-    reordered.splice(result.destination.index, 0, moved);
-
-    const newOrder = reordered.map((h) => keyOf(h.item));
-    const byKey = new Map(reordered.map((h) => [keyOf(h.item), h.item]));
-
-    setItems((prev) => {
-      const deckKeys = new Set(newOrder);
-      const out: VocabItem[] = [];
-      let cursor = 0;
-      for (const item of prev) {
-        const k = keyOf(item);
-        if (deckKeys.has(k)) {
-          out.push(byKey.get(newOrder[cursor])!);
-          cursor++;
-        } else {
-          out.push(item);
-        }
-      }
-      return out;
-    });
-    bump();
-  };
-
-  // --- autosave ------------------------------------------------------------
-  const saveKey = `${name}:${shuffled}:${subsetSize}:${version}`;
-  const save = async () => {
-    if (!user || !setId || !loaded) return;
-    await updateSet(user.uid, setId, { name, items, shuffled, subsetSize });
-  };
-  const autosave = useAutosave(save, saveKey, 2000, loaded);
-
-  // --- derived views --------------------------------------------------------
-  const counts = useMemo(() => {
-    const c = { unlearned: 0, learnt: 0, skipped: 0 };
-    for (const i of items) c[i.status] += 1;
-    return c;
-  }, [items]);
-
-  const filteredHydrated =
-    filter === "all"
-      ? hydrated
-      : hydrated.filter((h) => h.item.status === filter);
-
-  const subsets = useMemo(() => {
-    if (!subsetSize || subsetSize <= 0) return [filteredHydrated];
-    const out: HydratedVocabItem[][] = [];
-    for (let i = 0; i < filteredHydrated.length; i += subsetSize) {
-      out.push(filteredHydrated.slice(i, i + subsetSize));
-    }
-    return out;
-  }, [filteredHydrated, subsetSize]);
-
-  // How many subsets to show per page
-  const subsetsPerPage = useMemo(() => {
-    if (!subsetSize || subsetSize <= 0) {
-      return 1; // no decks — paginate individual cards by pageSize
-    }
-    // Flashcard mode: always exactly 1 deck per page
-    return 1;
-  }, [subsetSize]);
-
-  // Total pages
-  const totalPages = useMemo(() => {
-    if (!subsetSize || subsetSize <= 0) {
-      // Paginating individual cards within the single "deck"
-      return Math.max(1, Math.ceil(filteredHydrated.length / pageSize));
-    }
-    return Math.max(
-      1,
-      Math.ceil(subsets.length / subsetsPerPage)
-    );
-  }, [
-    subsets.length,
-    subsetsPerPage,
-    subsetSize,
-    filteredHydrated.length,
-    pageSize,
-  ]);
-
-  // The visible subsets for the current page
-  const visibleSubsets = useMemo(() => {
-    if (!subsetSize || subsetSize <= 0) {
-      // Single virtual "deck" — slice the cards by page
-      const start = page * pageSize;
-      const end = start + pageSize;
-      return [filteredHydrated.slice(start, end)];
-    }
-    const start = page * subsetsPerPage;
-    const end = start + subsetsPerPage;
-    return subsets.slice(start, end);
-  }, [subsets, page, subsetsPerPage, subsetSize, filteredHydrated, pageSize]);
-
-  // Reset to page 0 when data shape changes — but skip the initial load so
-  // the restored lastDeckPage survives the first post-load render.
-  const pageInitRef = useRef(false);
-  useEffect(() => {
-    if (!loaded) return;
-    if (!pageInitRef.current) {
-      pageInitRef.current = true;
+  const changePage = (direction: -1 | 1) => {
+    if (!round) {
+      setListPage(clampPage(page + direction, totalPages));
       return;
     }
-    setPage(0);
-  }, [filter, subsetSize, shuffled, loaded]);
-
-  // Onboarding tutorial (steps 10-12) for first-time users.
-  useEffect(() => {
-    if (
-      prefs &&
-      prefs.hasSeenCreateSetTutorial === false &&
-      loaded &&
-      items.length > 0 &&
-      tourStep === null &&
-      !labelsActive
-    ) {
-      setTourStep(10);
-    }
-  }, [prefs, loaded, items.length, tourStep, labelsActive]);
-
-  // Auto-advance tutorial steps 10-12 when the pointed-out action happens.
-  useEffect(() => {
-    if (tourStep === null || tourStep < 10 || tourStep > 12) return;
-    let done = false;
-    if (tourStep === 10) done = shuffled; // clicked Shuffle
-    else if (tourStep === 11) done = showAdd; // clicked + Add vocab
-    else if (tourStep === 12) done = subsetSize !== null; // deck size + Go
-    if (!done) return;
-    if (tourStep === 11) setShowAdd(false); // close modal so step 12 is reachable
-    if (tourStep === 12) {
-      setTourStep(null);
-      setLabelsActive(true);
-    } else {
-      setTourStep(tourStep + 1);
-    }
-  }, [tourStep, shuffled, showAdd, subsetSize]);
-
-  const finishTutorial = async () => {
-    setTourStep(null);
-    setLabelsActive(false);
-    // Optimistically mark the tutorial seen locally so the start effect
-    // doesn't immediately restart the tour while Firestore catches up.
-    setPrefs((prev) =>
-      prev ? { ...prev, hasSeenCreateSetTutorial: true } : prev
-    );
-    if (!user) return;
-    try {
-      await updateUserPreferences(user.uid, {
-        hasSeenCreateSetTutorial: true,
-      });
-    } catch {
-      /* non-critical; popups already hidden locally */
-    }
+    const next = movePage(items, round, direction);
+    openRound(next);
+    if (filter === "all") setDailyPage(next.page);
   };
 
-  const total = items.length;
+  const grade = (key: string, status: VocabStatus) => {
+    if (!round) return;
+    const result = gradeWord(items, round, key, status);
+    editItems(result.items);
+    setSession(result.round);
+    if (!result.round.queue.length && labelsActive) finishTutorial();
+  };
 
-  const saveText =
-    autosave.status === "saving"
-      ? "Saving..."
-      : autosave.status === "saved"
-        ? "Saved."
-        : autosave.status === "error"
-          ? "ERROR: save failed"
-          : "";
+  const saveText = {
+    saving: "Saving...", saved: !navigator.onLine && uid !== "guest" ? "Saved on device." : "Saved.",
+    error: "Could not save.", idle: "",
+  }[autosave.status];
 
   return (
-    <div className="page">
-      <header className="page-header">
-        <div>
-          <Link className="back-link" to="/dashboard">
-            &lt;&lt; Back to Dashboard
-          </Link>
-          <h1>{name}</h1>
-          <span
-            className={`save-indicator ${autosave.status}`}
-            role="status"
-            aria-live="polite"
-          >
-            {saveText}
-          </span>
-          {autosave.error && (
-            <span className="error-pre"> *** {autosave.error} ***</span>
-          )}
-        </div>
-      </header>
+    <div className="page set-detail">
+      <div inert={complete || showAdd}>
+        <header className="page-header">
+          <div>
+            <Link className="back-link" to="/dashboard">&lt;&lt; Back to Dashboard</Link>
+            <h1>{data?.name}</h1>
+            <span className={`save-indicator ${autosave.status}`} role="status">
+              {saveText}
+            </span>
+            {autosave.error && (
+              <span className="error-pre">
+                {autosave.error} <button className="retro-btn" onClick={autosave.flush}>Retry save</button>
+              </span>
+            )}
+          </div>
+        </header>
 
-      {error && <p className="error">{error}</p>}
+        {error && <p className="error" role="alert">{error}{" "}
+          <button className="retro-btn" onClick={() => { setError(null); setAttempt(attempt + 1); }}>Retry</button>
+        </p>}
+        {vocab.error && <p className="error" role="alert">{vocab.error}{" "}
+          <button className="retro-btn" onClick={vocab.retry}>Retry</button>
+        </p>}
+        {!ready && !error && !vocab.error && <p className="loading">Loading vocabulary...</p>}
+        {ready && (
+          <>
+            <details className="study-options" open={optionsOpen}
+              onToggle={(e) => setOptionsOpen(e.currentTarget.open)}>
+              <summary>Deck options</summary>
+              <div className="study-controls">
+                <button className="retro-btn" onClick={shuffle} disabled={items.length < 2} data-tour="shuffle-btn">
+                  [ Shuffle ]
+                </button>
+                <form className="subset-control" data-tour="deck-size-controls" noValidate
+                  onSubmit={(e) => { e.preventDefault(); applySubset(); }}>
+                  <label htmlFor="subset-size">Split into daily decks of</label>
+                  <input id="subset-size" type="number" inputMode="numeric" min={1} max={100}
+                    placeholder="10" value={subsetInput} aria-invalid={sizeError}
+                    onChange={(e) => { setSubsetInput(e.target.value); setSizeError(false); }}
+                    data-tour="subset-size-input" />
+                  <button type="submit" className="retro-btn" data-tour="deck-size-go" disabled={!available.length}>
+                    [ Go ]
+                  </button>
+                </form>
+                <button className="retro-btn primary" onClick={() => setShowAdd(true)} data-tour="add-vocab-btn">
+                  [ + Add vocab ]
+                </button>
+                {subsetSize && (
+                  <button className="retro-btn" onClick={() => switchMode(studyMode)}>
+                    {studyMode ? "[ List view ]" : "[ Flashcards ]"}
+                  </button>
+                )}
+                {subsetSize && listMode && (
+                  <button className="retro-btn" onClick={removeSplit}>[ Remove split ]</button>
+                )}
+              </div>
+              {sizeError && <p role="alert" className="error">Enter a whole number from 1 to 100.</p>}
+            </details>
 
-      {loaded && (
-        <>
-          <div className="study-controls">
-            <button
-              className="retro-btn"
-              onClick={handleShuffle}
-              disabled={total < 2}
-              data-tour="shuffle-btn"
-            >
-              [ Shuffle ]
-            </button>
-            <div className="subset-control">
-              <label htmlFor="subset-size">Split into daily decks of</label>
-              <input
-                id="subset-size"
-                type="number"
-                min={1}
-                max={100}
-                placeholder="10"
-                value={subsetInput}
-                onChange={(e) => setSubsetInput(e.target.value)}
-                data-tour="subset-size-input"
+            <div className="filter-bar" role="group" aria-label="Filter vocabulary by learning status">
+              <span>Show: </span>
+              {FILTERS.map(([status, label]) => (
+                <button key={status} type="button" aria-pressed={filter === status}
+                  className={`filter-link${filter === status ? " active" : ""}`}
+                  onClick={() => selectFilter(status)}>
+                  {status === "all" && studyMode && counts.skipped
+                    ? `(ALL active ${activeCount})`
+                    : `(${label} ${counts[status]})`}
+                </button>
+              ))}
+            </div>
+
+            {items.length !== available.length && (
+              <p className="error" role="alert">
+                {items.length - available.length} unavailable vocabulary entries remain saved in this set.
+              </p>
+            )}
+            {!visible.length && !complete && (
+              <p className="placeholder">
+                {!items.length ? "Use Add vocab to add words to this set."
+                  : studyMode && filter === "all" && counts.skipped
+                    ? "No active words. Choose Skipped to review or restore words."
+                    : "No matching words."}
+              </p>
+            )}
+            {totalPages > 1 && (
+              <div className="pagination-controls">
+                <button className="retro-btn" disabled={page === 0} onClick={() => changePage(-1)}>
+                  {round && filter === "all" ? "‹ Prev day" : "‹ Prev page"}
+                </button>
+                <span className="page-indicator">Page {page + 1} of {totalPages}</span>
+                <button className="retro-btn" disabled={!hasNext} onClick={() => changePage(1)}>
+                  {round && filter === "all" ? "Next day ›" : "Next page ›"}
+                </button>
+              </div>
+            )}
+
+            {!!visible.length && (round ? (
+              <FlashcardDeck
+                key={roundId}
+                deck={visible}
+                deckIndex={page + 1}
+                roundLabel={roundLabel}
+                characterType={prefs?.characterType ?? "simplified"}
+                frontFields={prefs?.flashcardFrontFields ?? DEFAULT_FLASHCARD_FRONT_FIELDS}
+                backFields={prefs?.flashcardBackFields ?? DEFAULT_FLASHCARD_BACK_FIELDS}
+                onGrade={grade}
+                tutorialLabels={labelsActive}
+                onTutorialCompleted={finishTutorial}
               />
-              <button className="retro-btn" onClick={applySubset}>
-                [ Go ]
+            ) : (
+              <DragDropContext onDragEnd={handleDragEnd}>
+                <div className="daily-decks">
+                  <fieldset className="daily-deck">
+                    <legend className="deck-legend">
+                      Showing {visible.length} of {filtered.length} word{filtered.length === 1 ? "" : "s"}
+                    </legend>
+                    <Droppable droppableId={`deck-${page}`}>
+                      {(provided) => (
+                        <div className="vocab-card-list" ref={provided.innerRef} {...provided.droppableProps}>
+                          {visible.map((h, index) => (
+                            <Draggable key={keyOf(h.item)} draggableId={keyOf(h.item)} index={index}>
+                              {(dragProvided, snapshot) => (
+                                <div ref={dragProvided.innerRef} {...dragProvided.draggableProps}
+                                  className={snapshot.isDragging ? "dragging" : ""}>
+                                  <div className="vocab-card-row">
+                                    <span className="drag-handle" {...dragProvided.dragHandleProps} title="Drag to reorder">⠿</span>
+                                    <VocabCard hydrated={h}
+                                      characterType={prefs?.characterType ?? "simplified"}
+                                      visibleFields={prefs?.visibleFields ?? ["pinyin", "meaning"]}
+                                      onCycleStatus={(level, vocabId, status) =>
+                                        editItems(labelWord(items, keyOf({ level, vocabId }), status))}
+                                      onRemove={(level, vocabId) =>
+                                        editItems(items.filter((item) => item.level !== level || item.vocabId !== vocabId))}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </Draggable>
+                          ))}
+                          {provided.placeholder}
+                        </div>
+                      )}
+                    </Droppable>
+                  </fieldset>
+                </div>
+              </DragDropContext>
+            ))}
+          </>
+        )}
+      </div>
+
+      {complete && round && (
+        <div className="congrats-overlay" role="dialog" aria-modal="true" aria-labelledby="round-result">
+          <div className="congrats-box">
+            <span className="congrats-stars" aria-hidden="true">★★★</span>
+            <h2 id="round-result">{filter === "all" ? `Day ${page + 1} complete!` : `${roundLabel} complete`}</h2>
+            <p>
+              {roundLabel === "Review" ? "You finished this review." : "You finished this deck. 加油！"}
+              {filter === "unlearned" && !!round.pages[page].length &&
+                " Redo moves these words back to Unlearned."}
+            </p>
+            <div className="congrats-actions">
+              {!!round.pages[page].length && (
+                <button className="retro-btn" onClick={() => {
+                  const result = repeatPage(items, round);
+                  editItems(result.items);
+                  setSession(result.round);
+                }}>
+                  [ Redo ↺ ]
+                </button>
+              )}
+              <button className="retro-btn primary" autoFocus onClick={() => {
+                if (hasNext) changePage(1);
+                else { selectFilter("all"); switchMode(true); }
+              }}>
+                {hasNext ? "[ Continue ]" : "[ Back to set ]"}
               </button>
             </div>
-            <button
-              className="retro-btn primary"
-              onClick={() => setShowAdd(true)}
-              data-tour="add-vocab-btn"
-            >
-              [ + Add vocab ]
-            </button>
           </div>
-
-          <div className="filter-bar">
-            <span>Show: </span>
-            <a
-              className={`filter-link ${filter === "all" ? "active" : ""}`}
-              onClick={() => setFilter("all")}
-            >
-              (ALL {total})
-            </a>
-            <a
-              className={`filter-link ${filter === "unlearned" ? "active" : ""}`}
-              onClick={() => setFilter("unlearned")}
-            >
-              (Unlearned {counts.unlearned})
-            </a>
-            <a
-              className={`filter-link ${filter === "learnt" ? "active" : ""}`}
-              onClick={() => setFilter("learnt")}
-            >
-              (Learnt {counts.learnt})
-            </a>
-            <a
-              className={`filter-link ${filter === "skipped" ? "active" : ""}`}
-              onClick={() => setFilter("skipped")}
-            >
-              (Skipped {counts.skipped})
-            </a>
-          </div>
-
-          {vocabLoading && <p className="loading">Loading vocab...</p>}
-          {!vocabLoading && filteredHydrated.length === 0 && (
-            <p className="placeholder">No items to show.</p>
-          )}
-          {!vocabLoading && filteredHydrated.length > 0 && (
-            <>
-              {totalPages > 1 && (
-                <div className="pagination-controls">
-                  <button
-                    className="retro-btn"
-                    disabled={page === 0}
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  >
-                    [ &lt;&lt; Prev ]
-                  </button>
-                  <span className="page-indicator">
-                    Page {page + 1} of {totalPages}
-                  </span>
-                  <button
-                    className="retro-btn"
-                    disabled={page >= totalPages - 1}
-                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                  >
-                    [ Next &gt;&gt; ]
-                  </button>
-                </div>
-              )}
-
-              {subsetSize && subsetSize > 0 ? (
-                /* FLASHCARD MODE — one deck per page, stacked flashcards */
-                <>
-                  {visibleSubsets[0] && (
-                    <FlashcardDeck
-                      key={page} // reset component state when page changes
-                      deck={visibleSubsets[0]}
-                      deckIndex={page + 1}
-                      characterType={prefs?.characterType ?? "simplified"}
-                      frontFields={
-                        prefs?.flashcardFrontFields ??
-                        DEFAULT_FLASHCARD_FRONT_FIELDS
-                      }
-                      backFields={
-                        prefs?.flashcardBackFields ??
-                        DEFAULT_FLASHCARD_BACK_FIELDS
-                      }
-                      onStatusChange={cycleStatus}
-                      onSkip={handleSkip}
-                      tutorialLabels={labelsActive}
-                      onTutorialCompleted={finishTutorial}
-                      onDeckComplete={() => {
-                        /* optional: could auto-advance to next day here */
-                      }}
-                      onContinue={() =>
-                        setPage((p) => Math.min(totalPages - 1, p + 1))
-                      }
-                      onRedo={() => {
-                        // Re-tag every card of the current deck as unlearned.
-                        const deckCards = visibleSubsets[0] ?? [];
-                        if (deckCards.length === 0) return;
-                        const deckKeys = new Set(
-                          deckCards.map((h) => keyOf(h.item))
-                        );
-                        setItems((prev) =>
-                          prev.map((i) =>
-                            deckKeys.has(keyOf(i))
-                              ? { ...i, status: "unlearned" as VocabStatus }
-                              : i
-                          )
-                        );
-                        bump();
-                      }}
-                    />
-                  )}
-                </>
-              ) : (
-                /* LIST MODE (existing drag-and-drop) */
-                <DragDropContext onDragEnd={handleDragEnd}>
-                  <div className="daily-decks">
-                    {visibleSubsets.map((subset, idx) => (
-                      <fieldset key={idx} className="daily-deck">
-                        <legend className="deck-legend">
-                          {subsetSize && subsetSize > 0
-                            ? `Day ${page * subsetsPerPage + idx + 1} (${
-                                subset.length
-                              } word${subset.length === 1 ? "" : "s"})`
-                            : `Showing ${subset.length} of ${
-                                filteredHydrated.length
-                              } word${filteredHydrated.length === 1 ? "" : "s"}`}
-                        </legend>
-                        <Droppable droppableId={`deck-${page * subsetsPerPage + idx}`}>
-                          {(provided) => (
-                            <div
-                              className="vocab-card-list"
-                              ref={provided.innerRef}
-                              {...provided.droppableProps}
-                            >
-                              {subset.map((h, index) => (
-                                <Draggable
-                                  key={keyOf(h.item)}
-                                  draggableId={keyOf(h.item)}
-                                  index={index}
-                                >
-                                  {(dragProvided, snapshot) => (
-                                    <div
-                                      ref={dragProvided.innerRef}
-                                      {...dragProvided.draggableProps}
-                                      className={
-                                        snapshot.isDragging ? "dragging" : ""
-                                      }
-                                    >
-                                      <div className="vocab-card-row">
-                                        <span
-                                          className="drag-handle"
-                                          {...dragProvided.dragHandleProps}
-                                          title="Drag to reorder"
-                                        >
-                                          ⠿
-                                        </span>
-                                        <VocabCard
-                                          hydrated={h}
-                                          characterType={
-                                            prefs?.characterType ?? "simplified"
-                                          }
-                                          visibleFields={
-                                            prefs?.visibleFields ?? [
-                                              "pinyin",
-                                              "meaning",
-                                            ]
-                                          }
-                                          onCycleStatus={cycleStatus}
-                                          onRemove={removeItem}
-                                        />
-                                      </div>
-                                    </div>
-                                  )}
-                                </Draggable>
-                              ))}
-                              {provided.placeholder}
-                            </div>
-                          )}
-                        </Droppable>
-                      </fieldset>
-                    ))}
-                  </div>
-                </DragDropContext>
-              )}
-            </>
-          )}
-        </>
+        </div>
       )}
 
       {showAdd && (
         <AddVocabModal
           existingKeys={new Set(items.map(keyOf))}
           onAdd={addItems}
-          onClose={() => setShowAdd(false)}
+          onClose={() => { setShowAdd(false); if (tourStep === 11) setTourStep(12); }}
+          tutorialActive={tourStep === 11}
+          onSkipTutorial={finishTutorial}
         />
       )}
 
-      {/* ---------- Onboarding tutorial: steps 10-12 ---------- */}
-      {tourStep !== null && tourStep >= 10 && tourStep <= 12 && (
+      {!!round && !!round.pages.length && (
+        <StudyAdFooter paused={showAdd || tourStep !== null || labelsActive || complete} />
+      )}
+
+      {tourStep !== null && ready && !showAdd && !complete && (
         <TutorialPopover
-          targetSelector={STUDY_TOUR[tourStep - 10].selector}
-          body={STUDY_TOUR[tourStep - 10].body}
+          targetSelector={`[data-tour='${STUDY_TOUR[tourStep - 10][0]}']`}
+          body={STUDY_TOUR[tourStep - 10][1]}
           placement="bottom"
           stepNumber={tourStep}
           totalSteps={16}
-          primaryLabel={tourStep === 11 ? "Next" : undefined}
-          onPrimary={
-            tourStep === 11
-              ? () => {
-                  setShowAdd(false);
-                  setTourStep(tourStep + 1);
-                }
-              : undefined
-          }
-          onSkip={() => {
-            void finishTutorial();
-          }}
+          primaryLabel={STUDY_TOUR[tourStep - 10][2]}
+          onPrimary={tourStep < 12 ? () => setTourStep(tourStep + 1) : undefined}
+          onSkip={finishTutorial}
         />
       )}
     </div>

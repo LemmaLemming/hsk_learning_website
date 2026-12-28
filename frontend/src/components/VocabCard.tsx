@@ -61,11 +61,11 @@ export default function VocabCard({
       <div className="vocab-card-body">
         <div className="vocab-topline">
           <span className="vocab-char">{char}</span>
-          <span className="vocab-pinyin">{form?.i?.y ?? ""}</span>
+          {visibleFields.includes("pinyin") && <span className="vocab-pinyin">{form?.i?.y ?? ""}</span>}
           <span className="vocab-level-badge">HSK {hydrated.item.level}</span>
         </div>
         <div className="vocab-fields">
-          {visibleFields.map((field) => {
+          {visibleFields.filter(field => field !== "pinyin").map((field) => {
             const val = displayFor(entry, field);
             if (!val) return null;
             return (

@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
+import { driver, type AllowedButtons } from "driver.js";
 
 interface TutorialPopoverProps {
   targetSelector: string; // e.g. "[data-tour='create-btn']"
+  browse?: boolean;
   title?: string;
   body: string;
   onSkip?: () => void;
@@ -12,137 +14,57 @@ interface TutorialPopoverProps {
   totalSteps?: number;
 }
 
-const POPUP_W = 280;
-const POPUP_H_EST = 170; // rough height for viewport clamping
-
-function computePosition(
-  target: DOMRect,
-  placement: "top" | "bottom" | "left" | "right",
-  popupW: number,
-  popupH: number
-) {
-  const gap = 12;
-  switch (placement) {
-    case "top":
-      return {
-        left: target.left + target.width / 2 - popupW / 2,
-        top: target.top - popupH - gap,
-      };
-    case "bottom":
-      return {
-        left: target.left + target.width / 2 - popupW / 2,
-        top: target.bottom + gap,
-      };
-    case "left":
-      return {
-        left: target.left - popupW - gap,
-        top: target.top + target.height / 2 - popupH / 2,
-      };
-    case "right":
-      return {
-        left: target.right + gap,
-        top: target.top + target.height / 2 - popupH / 2,
-      };
-  }
-}
-
-/**
- * Retro coach-mark popup: a fixed-position bubble with an arrow pointing at a
- * target element found via `targetSelector`. The overlay does NOT block clicks
- * (pointer-events: none), so the user can still interact with the highlighted
- * element. Disappears if the target is not in the DOM.
- *
- * Most steps auto-advance when the hosting page detects the taught action.
- * Pass `primaryLabel`/`onPrimary` only for steps that get a manual button.
- */
-export default function TutorialPopover({
-  targetSelector,
-  title,
-  body,
-  onSkip,
-  primaryLabel,
-  onPrimary,
-  placement = "bottom",
-  stepNumber,
-  totalSteps,
-}: TutorialPopoverProps) {
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(
-    null
-  );
-
+export default function TutorialPopover(props: TutorialPopoverProps) {
+  const latest = useRef(props);
+  latest.current = props;
+  const { targetSelector, body, title, placement = "bottom", stepNumber, totalSteps, primaryLabel, browse } = props;
   useEffect(() => {
+    const buttons: AllowedButtons[] = primaryLabel ? ["previous", "next", "close"] : ["previous", "close"];
+    const guide = driver({
+      animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      overlayOpacity: 0.35, stagePadding: 6, stageRadius: 8,
+      popoverClass: "hsk-tour", allowClose: false, allowScroll: true,
+      disableActiveInteraction: false, allowKeyboardControl: false,
+      showButtons: buttons, showProgress: !!stepNumber && !!totalSteps,
+      progressText: stepNumber + " / " + totalSteps,
+      nextBtnText: primaryLabel, prevBtnText: "Skip tour",
+      onPrevClick: () => latest.current.onSkip?.(),
+      onNextClick: () => latest.current.onPrimary?.(),
+      onCloseClick: () => latest.current.onSkip?.(),
+      onPopoverRender: ({ closeButton }) => closeButton.setAttribute("aria-label", "Skip tour"),
+    });
+    let target: HTMLElement | null = null;
     const update = () => {
-      const target = document.querySelector(targetSelector);
-      if (!target) {
-        setPosition(null);
-        return;
+      const next = document.querySelector<HTMLElement>(targetSelector);
+      if (next === target) return;
+      target?.classList.remove("hsk-tour-browse");
+      target = next;
+      if (!target) { guide.destroy(); return; }
+      if (browse) target.classList.add("hsk-tour-browse");
+      const bounds = target.getBoundingClientRect();
+      const bodyStyle = getComputedStyle(document.body);
+      if (bounds.top < parseFloat(bodyStyle.paddingTop) + 10 ||
+          bounds.bottom > window.innerHeight - parseFloat(bodyStyle.paddingBottom) - 10 ||
+          target.closest(".modal")) {
+        target.scrollIntoView({ block: "center", inline: "nearest" });
       }
-      const rect = target.getBoundingClientRect();
-      const pos = computePosition(rect, placement, POPUP_W, POPUP_H_EST);
-      // Clamp so the popup stays on screen.
-      pos.left = Math.max(
-        8,
-        Math.min(pos.left, window.innerWidth - POPUP_W - 8)
-      );
-      pos.top = Math.max(
-        8,
-        Math.min(pos.top, window.innerHeight - POPUP_H_EST - 8)
-      );
-      setPosition(pos);
+      guide.highlight({ element: target, popover: {
+        title: title ?? "HSK Learner", description: body, side: placement, align: "center",
+        showButtons: buttons, nextBtnText: primaryLabel,
+        showProgress: !!stepNumber && !!totalSteps, progressText: stepNumber + " / " + totalSteps,
+      }});
     };
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, {childList: true, subtree: true});
     update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    const refresh = () => guide.refresh();
+    window.visualViewport?.addEventListener("resize", refresh);
     return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      observer.disconnect();
+      window.visualViewport?.removeEventListener("resize", refresh);
+      guide.destroy();
+      target?.classList.remove("hsk-tour-browse");
     };
-  }, [targetSelector, placement]);
-
-  if (!position) return null;
-
-  return (
-    <>
-      <div className="tutorial-overlay" aria-hidden="true" />
-      <div
-        className="tutorial-popover"
-        data-placement={placement}
-        style={{ left: position.left, top: position.top }}
-        role="dialog"
-        aria-label={body}
-      >
-        {title && <h4>{title}</h4>}
-        <p>{body}</p>
-        <div className="tutorial-arrow" aria-hidden="true" />
-        <div className="tutorial-actions">
-          <span>
-            {onSkip ? (
-              <a
-                href="#"
-                className="tutorial-skip"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onSkip();
-                }}
-              >
-                Skip tour
-              </a>
-            ) : null}
-          </span>
-          <span className="tutorial-step-count">
-            {stepNumber && totalSteps ? `${stepNumber} / ${totalSteps}` : ""}
-          </span>
-          {primaryLabel && onPrimary && (
-            <button
-              type="button"
-              className="retro-btn primary"
-              onClick={onPrimary}
-            >
-              {primaryLabel}
-            </button>
-          )}
-        </div>
-      </div>
-    </>
-  );
+  }, [targetSelector, title, body, placement, stepNumber, totalSteps, primaryLabel, browse]);
+  return null;
 }

@@ -1,3 +1,5 @@
+import "@fontsource/vt323/latin-400.css";
+import "driver.js/dist/driver.css";
 import "./style.css";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
