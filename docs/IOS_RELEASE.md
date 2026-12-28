@@ -1,4 +1,4 @@
-# HSK Learner for iOS · 1.0.2 (10)
+# HSK Learner for iOS · 1.0.2 (11)
 
 This branch prepares the update from [HSK Learner 1.0.1](https://apps.apple.com/hk/app/hsk-learner/id6812160728) to 1.0.2. It retains the bundle identifier `app.hskflashcards.mobile`, the Apple sign-in entitlement and the existing Firebase project. The release process is independent of web hosting.
 
@@ -13,6 +13,7 @@ Each set now appears once on the dashboard, with progress, Study and Delete toge
 | Reproduction | Expected result in 1.0.2 |
 | --- | --- |
 | Create a set and return to the dashboard. | One card shows the set, progress, dates, Study and Delete. The most recently used sets come first. Deletion requires confirmation and affects only the selected ID, even with identical names. |
+| Rotate a phone to a short landscape view during study. | The banner and its spacer disappear. Returning to a taller view restores the usual consent and availability checks. |
 | Flip a card, then tap Next or Previous while it rotates. | The incoming card starts with its selected front fields. The answer element is created only after a flip. |
 | In Learnt, mark a learnt word Learnt again. In Skipped, skip a skipped word again. | Each word counts once toward the current review. Completing the review offers Redo and a way back. The saved label, count and ordering stay unchanged. |
 | Mark a daily word Not Learnt or Skip. | Not Learnt sends that word to the back. Skip fills the vacancy from a later day if one is available. Restored words go to the end. |
@@ -27,7 +28,7 @@ Guest study retains the original WebKit origin `capacitor://localhost` and datab
 
 ## Verification record
 
-- **iOS archive** · Xcode 26.6 archived version 1.0.2 (10) for a generic iOS device. Strict signature verification and the release checks passed, including the Apple sign-in entitlement, Firebase clients, Google callback and compiled assets.
+- **iOS archive** · Xcode 26.6 archived version 1.0.2 (11) for a generic iOS device. Strict signature verification and the release checks passed, including the Apple sign-in entitlement, Firebase clients, Google callback and compiled assets.
 - **iPhone** · Reproduced the answer flash, blocked individual selection and empty review after repeating Learnt and Skip on the installed release. Removed the temporary test set and verified the original progress counts were unchanged.
 - **iOS 26.5 simulator, iPhone 15 Pro Max, prior to the dashboard change** · Tested guest onboarding, creating a set from individual words, paging, grading, a second review and retained progress after reinstalling a build over the QA app. Repeated the answer test with meaning and pinyin on the front and the character on the back. The new card never displayed 八 in the captured sequence. Checked native Google cancellation, Apple sign-in without an Apple account, and the advertising privacy error.
 - **35 unit tests** · Includes all 127 nonempty level combinations, 3,978 grading transitions spanning every initial three-card status combination, filter, page, card position and pair of grades, and 7,200 deterministic mixed actions. Also covers overlapping writes, corrupt imports, duplicate IDs, long names, deletion and conflicting edits.
@@ -88,7 +89,7 @@ npm run release:check
 npm run build
 TEST_BUILD=1 npm run e2e
 npx cap sync ios
-archive="$PWD/../.qa/HSK Learner 1.0.2 (10).xcarchive"
+archive="$PWD/../.qa/HSK Learner 1.0.2 (11).xcarchive"
 mkdir -p "$PWD/../.qa"
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$archive" archive
@@ -97,4 +98,4 @@ codesign --verify --deep --strict "$app"
 npm run release:check -- "$app"
 ```
 
-Build 9 was the earlier TestFlight build. Build 10 includes the consolidated dashboard. The release check compares the compiled web resources with the archive, validates both Firebase clients, Apple bundle metadata, Google callback scheme, ad mode, plugin list, local fonts, vocabulary files and the absence of emulator markers. It performs no upload.
+Build 9 was the earlier TestFlight build. Build 10 added the consolidated dashboard. Build 11 also removes the native banner on screens up to 500 CSS pixels tall, including phones in landscape. The release check compares the compiled web resources with the archive, validates both Firebase clients, Apple bundle metadata, Google callback scheme, ad mode, plugin list, local fonts, vocabulary files and the absence of emulator markers. It performs no upload.

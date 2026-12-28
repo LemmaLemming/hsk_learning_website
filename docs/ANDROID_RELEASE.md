@@ -1,4 +1,4 @@
-# HSK Learner for Android · 1.0.2 (4)
+# HSK Learner for Android · 1.0.2 (5)
 
 The Play package is `com.hsklearner.app`. The Android source namespace is `app.hskflashcards.mobile`. Keep both stable. This update uses Capacitor 8, JDK 21, Android SDK 36 and a minimum Android API level of 24. The Android WebView loads bundled assets from `https://localhost`. The existing guest database is `hsk-offline-v1`.
 
@@ -37,6 +37,12 @@ Always pass the target platform to Capacitor. The Android and iOS stores use dif
 
 - Validate the Android App Bundle using bundletool. Check the package, version code, signing certificate, supported SDK levels and 16 KB page alignment.
 - Compare the bundled `base/assets/public` files with `dist`. Verify the 10,057 vocabulary references and the dashboard with one progress card per set.
-- Confirm the Android footer banner ID and consent flags. Keep test ads in debug builds. Test Google sign-in with and without a device account, Apple sign-in, cancellation and guest study.
+- Confirm the Android footer banner ID and consent flags. Keep test ads in debug builds. Confirm the banner disappears when the viewport is 500 CSS pixels tall or less and normal availability checks resume in portrait. Test Google sign-in with and without a device account, Apple sign-in, cancellation and guest study.
 - Verify that Back closes open dialogs and steps through set creation. Try repeated Learnt and Skip grades. Reopen after an update and confirm saved progress, display preferences and deletion by set ID.
 - In Play Console, review the production bundle, regions and rollout. Confirm the publishing overview includes only the intended change before sending it for review.
+
+## Verification for version code 5
+
+On an Android 16 emulator, the test APK retained guest sets and grades across an install over the previous test build. Canceling deletion kept both sets. Confirming removed only the selected set. A test banner appeared in portrait, disappeared in landscape at a viewport height of 308 CSS pixels and returned in portrait. The Back key and edge gesture dismissed Settings. This exercise used synthetic guest data and test ads.
+
+The signed production bundle passed bundletool and signature checks. Its web assets matched the production build and included the dashboard and short-screen banner changes. The Play signing fingerprints matched the Firebase Android OAuth registrations. Successful sign-in with a real provider account and live ad delivery remain separate device checks.

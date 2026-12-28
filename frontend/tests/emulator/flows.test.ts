@@ -195,8 +195,19 @@ test("signed-in study with the local Firebase emulators", { timeout: 120_000 }, 
     assert.equal(banner.isTesting, true);
     assert.equal(banner.npa, true);
     assert.equal(banner.position, "BOTTOM_CENTER");
+    const viewport = page.viewportSize()!;
+    await page.evaluate(() => { sessionStorage.adCalls = ""; });
+    await page.setViewportSize({width: 844, height: 390});
+    await page.waitForFunction(() => sessionStorage.adCalls.includes("removeBanner"));
+    await page.locator(".ad-space").waitFor({ state: "detached" });
+    assert.ok(!await page.evaluate(() => sessionStorage.adCalls.includes("showBanner")));
+    await page.evaluate(() => { sessionStorage.adCalls = ""; });
+    await page.setViewportSize({width: 390, height: 844});
+    await page.waitForFunction(() => sessionStorage.adCalls.includes("showBanner"));
+    await page.locator(".ad-space").waitFor();
     await page.getByRole("button", { name: "Pause" }).click();
     await page.waitForFunction(() => sessionStorage.adCalls.includes("removeBanner"));
+    await page.setViewportSize(viewport);
   });
   for (const provider of ["Google", "Apple"]) {
     await t.test(provider + " button, incomplete native response, retry and automatic guest sync", async () => {
