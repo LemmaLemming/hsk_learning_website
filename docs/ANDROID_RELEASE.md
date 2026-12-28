@@ -1,4 +1,4 @@
-# HSK Learner for Android · 1.0.2 (5)
+# HSK Learner for Android · 1.0.2 (6)
 
 The Play package is `com.hsklearner.app`. The Android source namespace is `app.hskflashcards.mobile`. Keep both stable. This update uses Capacitor 8, JDK 21, Android SDK 36 and a minimum Android API level of 24. The Android WebView loads bundled assets from `https://localhost`. The existing guest database is `hsk-offline-v1`.
 
@@ -41,8 +41,10 @@ Always pass the target platform to Capacitor. The Android and iOS stores use dif
 - Verify that Back closes open dialogs and steps through set creation. Try repeated Learnt and Skip grades. Reopen after an update and confirm saved progress, display preferences and deletion by set ID.
 - In Play Console, review the production bundle, regions and rollout. Confirm the publishing overview includes only the intended change before sending it for review.
 
-## Verification for version code 5
+## Verification for version codes 5 and 6
 
-On an Android 16 emulator, the test APK retained guest sets and grades across an install over the previous test build. Canceling deletion kept both sets. Confirming removed only the selected set. A test banner appeared in portrait, disappeared in landscape at a viewport height of 308 CSS pixels and returned in portrait. The Back key and edge gesture dismissed Settings. This exercise used synthetic guest data and test ads.
+On an Android 16 emulator, the version code 5 test APK retained guest sets and grades across an install over the previous test build. Canceling deletion kept both sets. Confirming removed only the selected set. A test banner appeared in portrait, disappeared in landscape at a viewport height of 308 CSS pixels and returned in portrait. The Back key and edge gesture dismissed Settings. This exercise used synthetic guest data and test ads.
+
+Version code 6 removes the advertising ID permissions added by SDKs. Its web assets are unchanged from code 5. Verify that neither `com.google.android.gms.permission.AD_ID` nor `android.permission.ACCESS_ADSERVICES_AD_ID` appears in the signed bundle manifest. Retain the existing non-personalized request and under-age-of-consent settings.
 
 The signed production bundle passed bundletool and signature checks. Its web assets matched the production build and included the dashboard and short-screen banner changes. The Play signing fingerprints matched the Firebase Android OAuth registrations. Successful sign-in with a real provider account and live ad delivery remain separate device checks.
